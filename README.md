@@ -8,12 +8,12 @@ CV Tailor turns a CV and a pasted job into an explainable match and an editable 
 uv sync
 ```
 
-Copy `.env.example` to `.env` when a later phase needs the model or the database. Uploaded CVs are stored under `UPLOAD_DIR` (`data/uploads` by default) and are not committed.
+Copy `.env.example` to `.env` and set `LLM_API_KEY` before profile extraction. `LLM_MODEL` must name a model that supports image input and structured outputs. `LLM_BASE_URL` is optional for an OpenAI-compatible provider. Uploaded CVs are stored under `UPLOAD_DIR` (`data/uploads` by default) and are not committed.
 
 ## Run
 
 ```bash
-uv run uvicorn app.main:app --reload
+uv run --env-file .env uvicorn app.main:app --reload
 ```
 
 The API list is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). The same list as a document is at [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc).
@@ -23,6 +23,18 @@ The API list is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). The
 ```bash
 curl -F "file=@cv.pdf" http://127.0.0.1:8000/profile/upload
 ```
+
+Extract a structured, evidence-backed draft from an uploaded profile:
+
+```bash
+curl -X POST http://127.0.0.1:8000/profile/<profile_id>/extract
+```
+
+PDF extraction sends the extracted text and rendered page images together so the model can use
+the visual layout to associate fields. DOCX extraction sends its extracted text. The response is
+an unconfirmed draft saved beside the uploaded source as `profile_draft.json`; `evidence_checks`
+shows whether each quote appears in the extracted text and whether the extracted value appears
+in that quote. Those checks do not prove the claim is true. Review the draft before using it.
 
 ## Checks
 

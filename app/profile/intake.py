@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 import zipfile
 from dataclasses import dataclass
@@ -24,6 +25,15 @@ class IntakeResult:
     profile_id: str
     pages: int | None
     text: str
+
+
+@dataclass(frozen=True)
+class StoredProfileSource:
+    profile_id: str
+    kind: str
+    pages: int | None
+    text: str
+    data: bytes
 
 
 def upload_root() -> Path:
@@ -50,6 +60,39 @@ def intake_cv(data: bytes) -> IntakeResult:
     profile_id = uuid.uuid4().hex
     _store(profile_id, suffix, data, text, pages)
     return IntakeResult(profile_id=profile_id, pages=pages, text=text)
+
+
+def load_profile_source(profile_id: str) -> StoredProfileSource:
+    """Load an uploaded source using its generated profile id."""
+    if re.fullmatch(r"[a-f0-9]{32}", profile_id) is None:
+        raise IntakeError(404, "Profile not found.")
+
+    folder = upload_root() / profile_id
+    meta_path = folder / "meta.json"
+    text_path = folder / "text.txt"
+    if not folder.is_dir() or not meta_path.is_file() or not text_path.is_file():
+        raise IntakeError(404, "Profile not found.")
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    kind = meta.get("kind")
+    if kind not in {"pdf", "docx"}:
+        raise RuntimeError("Stored profile has an unsupported source type.")
+
+    source_path = folder / f"source.{kind}"
+    if not source_path.is_file():
+        raise RuntimeError("Stored profile source file is missing.")
+
+    pages = meta.get("pages")
+    if pages is not None and not isinstance(pages, int):
+        raise RuntimeError("Stored profile has invalid page metadata.")
+
+    return StoredProfileSource(
+        profile_id=profile_id,
+        kind=kind,
+        pages=pages,
+        text=text_path.read_text(encoding="utf-8"),
+        data=source_path.read_bytes(),
+    )
 
 
 def _detect_kind(data: bytes) -> str:

@@ -1,10 +1,14 @@
 """HTTP routes for profile intake."""
 
 from fastapi import APIRouter, HTTPException, UploadFile
+from openai import OpenAIError
 from pydantic import BaseModel
 
+from app import llm
 from app.profile.errors import IntakeError
+from app.profile.extract import extract_profile
 from app.profile.intake import intake_cv
+from app.profile.schemas import ProfileExtractionResponse
 
 router = APIRouter()
 
@@ -39,6 +43,33 @@ async def upload_profile(file: UploadFile) -> ProfileUpload:
     except IntakeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return ProfileUpload(profile_id=result.profile_id, pages=result.pages, text=result.text)
+
+
+@router.post(
+    "/profile/{profile_id}/extract",
+    summary="Extract a structured profile from an uploaded CV",
+    response_model=ProfileExtractionResponse,
+    responses={
+        404: {"description": "Uploaded profile was not found"},
+        502: {"description": "The model provider failed or returned invalid output"},
+        503: {"description": "The model provider is not configured"},
+    },
+)
+async def extract_uploaded_profile(profile_id: str) -> ProfileExtractionResponse:
+    """Extract evidence-backed profile fields. The returned profile is an unconfirmed draft."""
+    try:
+        return await extract_profile(profile_id)
+    except IntakeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except llm.LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except llm.LLMOutputError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except OpenAIError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The model provider request failed. Check the provider configuration and retry.",
+        ) from exc
 
 
 async def _read_limited(file: UploadFile) -> bytes:
