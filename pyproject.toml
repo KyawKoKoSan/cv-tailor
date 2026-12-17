@@ -8,7 +8,13 @@ version = "0.1.0"
 description = "Turn a CV and a pasted job into an explainable match and an editable CV."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi>=0.168.1",
+    "pymupdf>=2.2",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
+    "uvicorn>=0.58.0",
+]
 
 [dependency-groups]
 dev = [

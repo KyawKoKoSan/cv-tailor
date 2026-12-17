@@ -1,0 +1,27 @@
+"""CV Tailor API."""
+
+from fastapi import FastAPI
+
+from app import __version__
+from app.profile.routes import router as profile_router
+
+app = FastAPI(
+    title="CV Tailor",
+    version=__version__,
+    description="Turn a CV and a pasted job into an explainable match and an editable CV.",
+    openapi_url="/openapi.json",
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+app.include_router(profile_router, tags=["Profile"])
+
+
+@app.get("/")
+async def root() -> dict[str, str]:
+    """Links to the API list."""
+    return {
+        "message": "CV Tailor API",
+        "docs": "/docs",
+        "redoc": "/redoc",
+        "openapi": "/openapi.json",
+    }
