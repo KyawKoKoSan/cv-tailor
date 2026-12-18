@@ -26,6 +26,7 @@ from app.profile.schemas import (
     ProfileExtract,
     ProfileExtractionResponse,
 )
+from app.profile.store import save_draft
 
 PROMPT_VERSION = "extract_profile_v1"
 _PROMPT_PATH = ("prompts", f"{PROMPT_VERSION}.txt")
@@ -68,6 +69,7 @@ async def extract_profile(profile_id: str) -> ProfileExtractionResponse:
         evidence_checks=_check_evidence(profile, source.text),
     )
     _save_draft(profile_id, response)
+    save_draft(response)
     return response
 
 

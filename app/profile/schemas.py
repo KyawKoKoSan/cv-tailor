@@ -1,5 +1,7 @@
 """Structured profile data returned by the extraction model."""
 
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -54,3 +56,20 @@ class ProfileExtractionResponse(BaseModel):
     model: str
     profile: ProfileExtract
     evidence_checks: list[EvidenceCheck]
+
+
+class ProfileVersionResponse(BaseModel):
+    profile_id: str
+    version: int
+    confirmed: bool
+    created_at: datetime
+    profile: ProfileExtract
+    prompt_version: str | None = None
+    model: str | None = None
+    evidence_checks: list[EvidenceCheck] | None = None
+
+
+class ProfileHistoryResponse(BaseModel):
+    profile_id: str
+    current_version: int
+    versions: list[ProfileVersionResponse]

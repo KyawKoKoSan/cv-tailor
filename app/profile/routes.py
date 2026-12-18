@@ -8,7 +8,13 @@ from app import llm
 from app.profile.errors import IntakeError
 from app.profile.extract import extract_profile
 from app.profile.intake import intake_cv
-from app.profile.schemas import ProfileExtractionResponse
+from app.profile.schemas import (
+    ProfileExtract,
+    ProfileExtractionResponse,
+    ProfileHistoryResponse,
+    ProfileVersionResponse,
+)
+from app.profile.store import confirm_profile, get_profile_history
 
 router = APIRouter()
 
@@ -43,6 +49,32 @@ async def upload_profile(file: UploadFile) -> ProfileUpload:
     except IntakeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return ProfileUpload(profile_id=result.profile_id, pages=result.pages, text=result.text)
+
+
+@router.get(
+    "/profile/{profile_id}",
+    response_model=ProfileHistoryResponse,
+    responses={404: {"description": "Profile was not found"}},
+)
+async def get_profile(profile_id: str) -> ProfileHistoryResponse:
+    """Return the extracted profile and its complete version history."""
+    history = get_profile_history(profile_id)
+    if history is None:
+        raise HTTPException(status_code=404, detail="Profile not found.")
+    return history
+
+
+@router.put(
+    "/profile/{profile_id}/confirm",
+    response_model=ProfileVersionResponse,
+    responses={404: {"description": "Profile draft was not found"}},
+)
+async def confirm_profile_edits(profile_id: str, profile: ProfileExtract) -> ProfileVersionResponse:
+    """Save user-reviewed profile fields as a new confirmed version."""
+    version = confirm_profile(profile_id, profile)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Profile draft not found.")
+    return version
 
 
 @router.post(

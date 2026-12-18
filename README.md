@@ -32,9 +32,23 @@ curl -X POST http://127.0.0.1:8000/profile/<profile_id>/extract
 
 PDF extraction sends the extracted text and rendered page images together so the model can use
 the visual layout to associate fields. DOCX extraction sends its extracted text. The response is
-an unconfirmed draft saved beside the uploaded source as `profile_draft.json`; `evidence_checks`
-shows whether each quote appears in the extracted text and whether the extracted value appears
-in that quote. Those checks do not prove the claim is true. Review the draft before using it.
+an unconfirmed draft saved in SQLite and beside the uploaded source as `profile_draft.json`;
+`evidence_checks` shows whether each quote appears in the extracted text and whether the
+extracted value appears in that quote. Those checks do not prove the claim is true.
+
+Retrieve the draft and its full version history, then confirm user-reviewed fields by sending the
+edited profile object from that response:
+
+```bash
+curl http://127.0.0.1:8000/profile/<profile_id>
+curl -X PUT http://127.0.0.1:8000/profile/<profile_id>/confirm \
+  -H "Content-Type: application/json" \
+  -d '{"full_name":null,"location":null,"roles":[],"skills":[],"education":[],"languages":[]}'
+```
+
+Confirmation creates a new SQLite version and preserves earlier versions. A profile remains an
+unconfirmed draft until the user confirms it; later matching features must use confirmed versions
+only. `DATABASE_URL` defaults to `sqlite:///./data/cv-tailor.db`.
 
 ## Checks
 
