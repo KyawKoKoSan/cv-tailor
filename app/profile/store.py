@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from datetime import UTC, datetime
-from pathlib import Path
 
 from pydantic import BaseModel
 
+from app.database import database_connection
 from app.profile.intake import upload_root
 from app.profile.schemas import (
     EvidenceCheck,
@@ -20,7 +19,6 @@ from app.profile.schemas import (
 )
 
 _PROFILE_ID = re.compile(r"[a-f0-9]{32}\Z")
-_DEFAULT_DATABASE_URL = "sqlite:///./data/cv-tailor.db"
 
 
 class _ProfileMetadata(BaseModel):
@@ -45,7 +43,8 @@ def confirm_profile(profile_id: str, profile: ProfileExtract) -> ProfileVersionR
     if not _valid_profile_id(profile_id):
         return None
 
-    with _connection() as connection:
+    with database_connection() as connection:
+        _initialize(connection)
         connection.execute("BEGIN IMMEDIATE")
         latest = connection.execute(
             "SELECT metadata_json FROM profile_versions "
@@ -65,7 +64,8 @@ def get_profile_history(profile_id: str) -> ProfileHistoryResponse | None:
     if not _valid_profile_id(profile_id):
         return None
 
-    with _connection() as connection:
+    with database_connection() as connection:
+        _initialize(connection)
         rows = connection.execute(
             "SELECT version, confirmed, created_at, profile_json, metadata_json "
             "FROM profile_versions WHERE profile_id = ? ORDER BY version",
@@ -90,7 +90,8 @@ def _append_version(
 ) -> ProfileVersionResponse:
     if not _valid_profile_id(profile_id):
         raise ValueError("Invalid generated profile id.")
-    with _connection() as connection:
+    with database_connection() as connection:
+        _initialize(connection)
         connection.execute("BEGIN IMMEDIATE")
         return _insert_version(connection, profile_id, profile, confirmed, metadata)
 
@@ -152,7 +153,8 @@ def _import_legacy_draft(profile_id: str) -> None:
     """Import a Phase 3 JSON draft once when its database has no version yet."""
     if not _valid_profile_id(profile_id):
         return
-    with _connection() as connection:
+    with database_connection() as connection:
+        _initialize(connection)
         exists = connection.execute(
             "SELECT 1 FROM profile_versions WHERE profile_id = ? LIMIT 1",
             (profile_id,),
@@ -169,7 +171,8 @@ def _import_legacy_draft(profile_id: str) -> None:
         model=draft.model,
         evidence_checks=draft.evidence_checks,
     )
-    with _connection() as connection:
+    with database_connection() as connection:
+        _initialize(connection)
         connection.execute("BEGIN IMMEDIATE")
         exists = connection.execute(
             "SELECT 1 FROM profile_versions WHERE profile_id = ? LIMIT 1",
@@ -183,47 +186,17 @@ def _valid_profile_id(profile_id: str) -> bool:
     return _PROFILE_ID.fullmatch(profile_id) is not None
 
 
-def _database_path() -> Path:
-    database_url = os.environ.get("DATABASE_URL", _DEFAULT_DATABASE_URL)
-    prefix = "sqlite:///"
-    if not database_url.startswith(prefix):
-        raise ValueError("DATABASE_URL must be a SQLite URL.")
-    raw_path = database_url[len(prefix) :]
-    if not raw_path or raw_path == ":memory:":
-        raise ValueError("DATABASE_URL must point to a persistent SQLite file.")
-    path = Path(raw_path).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-class _SQLiteConnection:
-    connection: sqlite3.Connection
-
-    def __enter__(self) -> sqlite3.Connection:
-        self.connection = sqlite3.connect(_database_path(), timeout=10)
-        self.connection.row_factory = sqlite3.Row
-        self.connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS profile_versions (
-                profile_id TEXT NOT NULL,
-                version INTEGER NOT NULL,
-                confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)),
-                created_at TEXT NOT NULL,
-                profile_json TEXT NOT NULL,
-                metadata_json TEXT NOT NULL,
-                PRIMARY KEY (profile_id, version)
-            )
-            """
+def _initialize(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS profile_versions (
+            profile_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)),
+            created_at TEXT NOT NULL,
+            profile_json TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            PRIMARY KEY (profile_id, version)
         )
-        return self.connection
-
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        if exc_type is None:
-            self.connection.commit()
-        else:
-            self.connection.rollback()
-        self.connection.close()
-
-
-def _connection() -> _SQLiteConnection:
-    return _SQLiteConnection()
+        """
+    )

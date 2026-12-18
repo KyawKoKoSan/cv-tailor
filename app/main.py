@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from app import __version__
+from app.jobs.routes import router as jobs_router
 from app.profile.routes import router as profile_router
 
 app = FastAPI(
@@ -14,6 +15,7 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 app.include_router(profile_router, tags=["Profile"])
+app.include_router(jobs_router)
 
 
 @app.get("/")

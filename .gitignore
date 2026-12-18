@@ -17,3 +17,6 @@ data/
 # Tool caches
 .pytest_cache/
 .ruff_cache/
+
+# Local-only tests
+/tests/

@@ -50,6 +50,26 @@ Confirmation creates a new SQLite version and preserves earlier versions. A prof
 unconfirmed draft until the user confirms it; later matching features must use confirmed versions
 only. `DATABASE_URL` defaults to `sqlite:///./data/cv-tailor.db`.
 
+## Phase 5: paste and extract a job
+
+Submit a pasted job description to create an evidence-backed, unconfirmed job draft:
+
+```bash
+curl -X POST http://127.0.0.1:8000/jobs/extract-form \
+  --data-urlencode "description@job-description.txt"
+```
+
+In `/docs`, use **POST `/jobs/extract-form`** and paste the JD into its `description` field.
+This form accepts quotes, commas, and newlines without JSON escaping. The original
+`POST /jobs/extract` JSON endpoint remains available for API clients.
+
+The response includes the extracted title, company, location, seniority, and requirements.
+Requirements are classified as `must`, `nice`, or `unspecified`; every extracted value includes
+a supporting quote, and `evidence_checks` reports whether that quote appears in the supplied text.
+Retrieve job versions with `GET /jobs/<job_id>`. Correct fields or classifications in the returned
+`job` object and send it to `PUT /jobs/<job_id>/confirm`; this creates a reviewed version without
+overwriting the extraction draft.
+
 ## Checks
 
 ```bash
