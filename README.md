@@ -70,6 +70,24 @@ Retrieve job versions with `GET /jobs/<job_id>`. Correct fields or classificatio
 `job` object and send it to `PUT /jobs/<job_id>/confirm`; this creates a reviewed version without
 overwriting the extraction draft.
 
+## Phase 6: explainable match score
+
+Score the newest confirmed profile version against the newest reviewed job version:
+
+```bash
+curl -X POST http://127.0.0.1:8000/matches \
+  -H "Content-Type: application/json" \
+  -d '{"profile_id":"<profile_id>","job_id":"<job_id>"}'
+```
+
+The deterministic score weights must-haves at 60 points, nice-to-haves at 20, seniority at 10,
+and location at 10. Only available factors count toward the final percentage. Must/nice items are
+matched when at least 60% of their meaningful keywords appear in confirmed profile facts;
+seniority uses explicit role-title levels, and location uses place-token containment (a remote
+job matches any current location). Missing must-haves cap the score at 69. The response includes
+factor and per-requirement results, evidence paths, gaps, and notes explaining unscored factors.
+This first deterministic matcher is a keyword heuristic, not semantic or factual verification.
+
 ## Checks
 
 ```bash

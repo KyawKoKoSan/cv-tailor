@@ -82,6 +82,21 @@ def get_profile_history(profile_id: str) -> ProfileHistoryResponse | None:
     )
 
 
+def get_latest_confirmed_profile(profile_id: str) -> ProfileVersionResponse | None:
+    """Return the newest confirmed version, ignoring any later unconfirmed drafts."""
+    if not _valid_profile_id(profile_id):
+        return None
+    with database_connection() as connection:
+        _initialize(connection)
+        row = connection.execute(
+            "SELECT version, confirmed, created_at, profile_json, metadata_json "
+            "FROM profile_versions WHERE profile_id = ? AND confirmed = 1 "
+            "ORDER BY version DESC LIMIT 1",
+            (profile_id,),
+        ).fetchone()
+    return _to_version(profile_id, row) if row is not None else None
+
+
 def _append_version(
     profile_id: str,
     profile: ProfileExtract,

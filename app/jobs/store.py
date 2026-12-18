@@ -91,6 +91,21 @@ def get_job_history(job_id: str) -> JobHistoryResponse | None:
     )
 
 
+def get_latest_confirmed_job(job_id: str) -> JobVersionResponse | None:
+    """Return the newest reviewed version, ignoring any later unconfirmed drafts."""
+    if _JOB_ID.fullmatch(job_id) is None:
+        return None
+    with database_connection() as connection:
+        _initialize(connection)
+        row = connection.execute(
+            "SELECT version, confirmed, created_at, job_json, metadata_json "
+            "FROM job_versions WHERE job_id = ? AND confirmed = 1 "
+            "ORDER BY version DESC LIMIT 1",
+            (job_id,),
+        ).fetchone()
+    return _to_version(job_id, row) if row is not None else None
+
+
 def confirm_job(job_id: str, job: JobExtract) -> JobVersionResponse | None:
     """Save user-corrected requirement classifications as a new version."""
     if _JOB_ID.fullmatch(job_id) is None:
