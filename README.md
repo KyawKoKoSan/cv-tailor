@@ -181,6 +181,31 @@ with `BATCH_WORKER_CONCURRENCY`, `BATCH_ITEM_TIMEOUT_SECONDS`, and `BATCH_MAX_RE
 Submissions return `503` when Redis is unavailable; inspect the returned batch ID because items
 accepted before a queue failure may still process. Batch work is not run synchronously as a fallback.
 
+## Phase 11: LLM usage records
+
+Every model request for profile extraction, job extraction, and CV drafting records its operation,
+requested/returned model, provider-reported input/output tokens, latency, success/error outcome,
+and error type in SQLite. Prompts, CV/job text, and model responses are not copied into usage
+records. Schema-correction retries are recorded as separate model calls.
+
+Cost is estimated only when both provider-specific rates are configured in USD per million tokens:
+
+```dotenv
+LLM_INPUT_COST_PER_1M_TOKENS_USD=
+LLM_OUTPUT_COST_PER_1M_TOKENS_USD=
+```
+
+Set these from the pricing for your configured provider/model; blank rates leave cost unavailable
+rather than assuming a price. Query totals, per-operation/model breakdowns, and recent call records:
+
+```text
+GET /usage
+GET /usage?since=2026-12-01T00:00:00%2B00:00&until=2026-12-31T23:59:59%2B00:00&limit=100
+```
+
+`priced_calls` and `token_usage_calls` show how many records had complete cost rates or reported
+token counts, so the aggregate totals' coverage is visible.
+
 ## Checks
 
 ```bash

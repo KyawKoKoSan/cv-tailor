@@ -40,7 +40,11 @@ async def extract_profile(profile_id: str) -> ProfileExtractionResponse:
     profile: ProfileExtract | None = None
     for attempt in range(2):
         try:
-            profile = await llm.complete(messages, ProfileExtract)
+            profile = await llm.complete(
+                messages,
+                ProfileExtract,
+                operation="profile_extraction",
+            )
             break
         except ValidationError as exc:
             if attempt == 1:

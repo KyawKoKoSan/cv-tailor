@@ -49,7 +49,11 @@ async def draft_cv(
     violations: list[ClaimViolation] = []
     for attempt in range(2):
         try:
-            document = await llm.complete(messages, CvDocument)
+            document = await llm.complete(
+                messages,
+                CvDocument,
+                operation="cv_drafting",
+            )
             violations = validate_claims(document, profile.profile)
             if not violations:
                 break

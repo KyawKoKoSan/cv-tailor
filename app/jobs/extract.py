@@ -33,7 +33,11 @@ async def extract_job(submission: JobSubmission) -> JobExtractionResponse:
     job: JobExtract | None = None
     for attempt in range(2):
         try:
-            job = await llm.complete(messages, JobExtract)
+            job = await llm.complete(
+                messages,
+                JobExtract,
+                operation="job_extraction",
+            )
             break
         except ValidationError as exc:
             if attempt == 1:
