@@ -116,6 +116,28 @@ GET /cv/drafts/<draft_id>/export.pdf
 In the API docs, each download endpoint returns a file response. Exports use the same structured
 CV content and a consistent one-column layout; editing and preview are currently API/JSON-based.
 
+## Phase 9: application tracking
+
+Create a tracked application from the newest confirmed profile and reviewed job. The current match
+score and source versions are captured with the record:
+
+```bash
+curl -X POST http://127.0.0.1:8000/applications \
+  -H "Content-Type: application/json" \
+  -d '{"profile_id":"<profile_id>","job_id":"<job_id>","status":"saved"}'
+```
+
+List applications with optional `profile_id` or `status` filters using `GET /applications`.
+Retrieve a record and its status history using `GET /applications/<application_id>`. Update the
+status with `PATCH /applications/<application_id>` and a body such as
+`{"status":"applied","note":"Submitted on company website."}`. Supported statuses are `saved`,
+`skipped`, `tailored`, `applied`, `interview`, `rejected`, and `offer`.
+
+When marking an application `tailored`, attach its CV draft using `cv_draft_id`; optionally pass
+`cv_version` to associate an exact saved version. The linked CV must belong to the same profile
+and job. The application stores the match score and profile/job versions from creation, along with
+the selected CV draft version.
+
 ## Checks
 
 ```bash
