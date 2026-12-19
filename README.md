@@ -8,7 +8,7 @@ CV Tailor turns a CV and a pasted job into an explainable match and an editable 
 uv sync
 ```
 
-Copy `.env.example` to `.env` and set `LLM_API_KEY` before profile extraction. `LLM_MODEL` must name a model that supports image input and structured outputs. `LLM_BASE_URL` is optional for an OpenAI-compatible provider. Uploaded CVs are stored under `UPLOAD_DIR` (`data/uploads` by default) and are not committed.
+Copy `.env.example` to `.env` and set `LLM_API_KEY` before profile extraction, job extraction, matching, or CV drafting. `LLM_MODEL` must name a model that supports image input and structured outputs. `LLM_BASE_URL` is optional for an OpenAI-compatible provider. Uploaded CVs are stored under `UPLOAD_DIR` (`data/uploads` by default) and are not committed.
 
 ## Run
 
@@ -26,7 +26,7 @@ npm run dev
 
 Open [http://127.0.0.1:5173](http://127.0.0.1:5173); Vite proxies API requests to the backend on port 8000. The API list is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), with the same list as a document at [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc).
 
-Profile extraction, job extraction, and CV drafting send relevant CV or job content to the LLM provider configured by `LLM_BASE_URL` and `LLM_MODEL`. Use only content you are comfortable processing with that provider. Review extracted evidence and generated CV claims yourself before relying on or sending them; prompt-injection defenses reduce risk but cannot guarantee model behavior.
+Profile extraction, job extraction, semantic matching, and CV drafting send relevant confirmed CV facts or reviewed job criteria to the LLM provider configured by `LLM_BASE_URL` and `LLM_MODEL`. Each match request makes an additional provider call. Use only content you are comfortable processing with that provider. Review extracted evidence, match assessments, and generated CV claims yourself; prompt-injection defenses reduce risk but cannot guarantee model behavior.
 
 ## Docker Compose
 
@@ -104,13 +104,15 @@ curl -X POST http://127.0.0.1:8000/matches \
   -d '{"profile_id":"<profile_id>","job_id":"<job_id>"}'
 ```
 
-The deterministic score weights must-haves at 60 points, nice-to-haves at 20, seniority at 10,
-and location at 10. Only available factors count toward the final percentage. Must/nice items are
-matched when at least 60% of their meaningful keywords appear in confirmed profile facts;
-seniority uses explicit role-title levels, and location uses place-token containment (a remote
-job matches any current location). Missing must-haves cap the score at 69. The response includes
-factor and per-requirement results, evidence paths, gaps, and notes explaining unscored factors.
-This first deterministic matcher is a keyword heuristic, not semantic or factual verification.
+The model compares each reviewed requirement with confirmed profile facts and cites source paths.
+It distinguishes strong, partial, and unsupported evidence; the application—not the model—then
+calculates the score. Must-haves are weighted at 60 points, nice-to-haves at 20, seniority at 10,
+and location at 10. Partial evidence earns half credit, unsupported requirements earn none, and
+missing must-haves reduce their category score rather than applying a blanket score cap. Only
+available factors count toward the final percentage. Remote roles receive full location credit;
+otherwise location is scored only when both sides provide comparable locations. The response
+includes the per-requirement assessment, cited profile evidence, gaps, and factor explanations.
+Scores are estimates, not hiring decisions; verify the evidence yourself.
 
 ## Phase 7: tailored CV draft
 
@@ -207,7 +209,7 @@ accepted before a queue failure may still process. Batch work is not run synchro
 
 ## Phase 11: LLM usage records
 
-Every model request for profile extraction, job extraction, and CV drafting records its operation,
+Every model request for profile extraction, job extraction, match scoring, and CV drafting records its operation,
 requested/returned model, provider-reported input/output tokens, latency, success/error outcome,
 and error type in SQLite. Prompts, CV/job text, and model responses are not copied into usage
 records. Schema-correction retries are recorded as separate model calls.

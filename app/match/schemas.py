@@ -19,11 +19,34 @@ class ProfileEvidence(BaseModel):
     page: int | None = None
 
 
+MatchStrength = Literal["strong", "partial", "not_evidenced"]
+
+
+class CriterionAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    match_strength: MatchStrength
+    evidence_paths: list[str] = Field(max_length=8)
+    explanation: str = Field(min_length=1, max_length=500)
+
+
+class RequirementAssessment(CriterionAssessment):
+    requirement_index: int = Field(ge=0, le=79)
+
+
+class SemanticMatchAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    requirements: list[RequirementAssessment] = Field(max_length=80)
+    seniority: CriterionAssessment | None = None
+
+
 class RequirementResult(BaseModel):
     description: str
     classification: Literal["must", "nice", "unspecified"]
     matched: bool
-    keyword_coverage: float = Field(ge=0, le=1)
+    match_strength: MatchStrength
+    explanation: str
     supporting_evidence: list[ProfileEvidence]
 
 

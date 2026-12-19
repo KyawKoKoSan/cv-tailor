@@ -1838,9 +1838,21 @@
   background: #f9eae6;
 }
 
-.result-mark.matched {
+.result-mark.strong {
   color: #398063;
   background: #e7f4eb;
+}
+
+.result-mark.partial {
+  color: #92733d;
+  background: #f8f1df;
+}
+
+.result-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
 }
 
 .result-copy {
@@ -1872,6 +1884,18 @@
 
 .classification-pill.must { color: #8a5542; background: #faeee7; }
 .classification-pill.nice { color: #6a7f51; background: #edf4e7; }
+
+.match-strength-pill {
+  padding: 4px 6px;
+  border-radius: 8px;
+  color: #8c4f45;
+  background: #faeae6;
+  font-size: 7px;
+  white-space: nowrap;
+}
+
+.match-strength-pill.strong { color: #34775d; background: #e7f4eb; }
+.match-strength-pill.partial { color: #816733; background: #f8f1df; }
 
 .match-caveat {
   display: flex;
@@ -2848,9 +2872,10 @@
     grid-template-columns: 18px minmax(0, 1fr);
   }
 
-  .classification-pill {
+  .result-tags {
     grid-column: 2;
     justify-self: start;
+    justify-content: flex-start;
   }
 
   .cv-editor-heading {

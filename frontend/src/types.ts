@@ -86,7 +86,8 @@ export interface MatchResult {
     description: string
     classification: 'must' | 'nice' | 'unspecified'
     matched: boolean
-    keyword_coverage: number
+    match_strength: 'strong' | 'partial' | 'not_evidenced'
+    explanation: string
     supporting_evidence: Array<{ path: string; value: string; quote: string; page: number | null }>
   }>
   matched_evidence: Array<{ path: string; value: string; quote: string; page: number | null }>

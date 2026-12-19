@@ -886,7 +886,7 @@ function JobsPage({
           <div className="section-icon sand-icon"><BriefcaseBusiness size={19} /></div>
           <div><p className="eyebrow">STEP 02 · THE OPPORTUNITY</p><h2>Find your next role</h2><p className="section-description">Paste a job description to see what the role is asking for.</p></div>
         </div>
-        <div className="privacy-note"><Sparkles size={16} /><span>Job text is sent to your configured AI provider. Instructions inside the posting are treated as untrusted content.</span></div>
+        <div className="privacy-note"><Sparkles size={16} /><span>Extraction and semantic matching send job criteria and confirmed profile facts to your configured AI provider. Instructions in the posting are treated as untrusted content.</span></div>
         <div className="input-label-row"><label htmlFor="job-description" className="field-label">Job description</label><span>{jobText.length.toLocaleString()} / 40,000</span></div>
         <textarea id="job-description" className="job-textarea" placeholder="Paste the full job description here…" value={jobText} maxLength={40000} onChange={(event) => setJobText(event.target.value)} />
         <div className="form-actions job-submit-row">
@@ -935,7 +935,7 @@ function JobsPage({
           <span className="side-note-icon"><FileCheck2 size={18} /></span>
           <p className="eyebrow">A THOUGHTFUL MATCH</p>
           <h3>Evidence over guesswork.</h3>
-          <p>See which of your confirmed skills support each requirement, and where the gaps are. The match is a keyword heuristic—not a hiring decision.</p>
+          <p>See which confirmed facts support each requirement, including partial matches and gaps. The score is an AI-assisted estimate—not a hiring decision.</p>
         </div>
         <BatchForm
           text={batchText}
@@ -1063,12 +1063,19 @@ function MatchPanel({
         ))}
       </div>
       <div className="requirement-results">
-        <div className="subsection-title"><h4>Requirement-by-requirement</h4><span>{match.requirement_results.filter((item) => item.matched).length} aligned</span></div>
+        <div className="subsection-title"><h4>Requirement-by-requirement</h4><span>{match.requirement_results.filter((item) => item.match_strength === 'strong').length} strong · {match.requirement_results.filter((item) => item.match_strength === 'partial').length} partial</span></div>
         {match.requirement_results.map((result, index) => (
           <div className="result-row" key={`result-${index}`}>
-            <span className={`result-mark${result.matched ? ' matched' : ''}`}>{result.matched ? <Check size={13} /> : <X size={13} />}</span>
-            <div className="result-copy"><strong>{result.description}</strong><small>{result.supporting_evidence.length ? result.supporting_evidence.slice(0, 2).map((item) => item.value).join(' · ') : 'No supporting profile evidence found'}</small></div>
-            <span className={`classification-pill ${result.classification}`}>{displayLabel(result.classification)}</span>
+            <span className={`result-mark ${result.match_strength}`}>{result.match_strength === 'not_evidenced' ? <X size={13} /> : <Check size={13} />}</span>
+            <div className="result-copy">
+              <strong>{result.description}</strong>
+              <small>{result.explanation}</small>
+              {result.supporting_evidence.length > 0 && <small>{result.supporting_evidence.slice(0, 2).map((item) => `${item.path}: “${item.quote}”`).join(' · ')}</small>}
+            </div>
+            <div className="result-tags">
+              <span className={`classification-pill ${result.classification}`}>{displayLabel(result.classification)}</span>
+              <span className={`match-strength-pill ${result.match_strength}`}>{displayLabel(result.match_strength)}</span>
+            </div>
           </div>
         ))}
       </div>
@@ -1217,7 +1224,7 @@ function BatchForm({
     <div className="side-note-card batch-card">
       <div className="batch-heading"><span className="side-note-icon"><BriefcaseBusiness size={18} /></span><span className="batch-tag">BETA</span></div>
       <h3>Have a few roles in mind?</h3>
-      <p>Queue several job descriptions at once. Separate each one with a line containing <code>---</code>.</p>
+      <p>Job text is sent to your configured AI provider for extraction. Separate descriptions with a line containing <code>---</code> and review each result.</p>
       <textarea className="batch-textarea" rows={5} aria-label="Multiple job descriptions, separated by ---" placeholder={'Paste job description one…\n---\nPaste job description two…'} value={text} onChange={(event) => setText(event.target.value)} />
       <button type="button" className="button button-outline batch-submit" disabled={Boolean(busy) || !text.trim()} onClick={onSubmit}>
         {busy === 'batch' ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />} Queue job extraction

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-LLMOperation = Literal["profile_extraction", "job_extraction", "cv_drafting"]
+LLMOperation = Literal["profile_extraction", "job_extraction", "cv_drafting", "match_scoring"]
 UsageOutcome = Literal["success", "error"]
 
 

@@ -8,10 +8,13 @@ from typing import Literal
 
 from app.jobs.schemas import JobExtract, JobRequirement
 from app.match.schemas import (
+    CriterionAssessment,
     MatchResponse,
+    MatchStrength,
     ProfileEvidence,
     RequirementResult,
     ScoreFactor,
+    SemanticMatchAssessment,
 )
 from app.profile.schemas import EvidenceText, ProfileExtract
 
@@ -100,7 +103,7 @@ def score_match(
     job_version: int,
     job: JobExtract,
 ) -> MatchResponse:
-    """Score only explicit must/nice requirements plus available location/seniority."""
+    """Run the legacy keyword baseline retained for deterministic regression comparisons."""
     facts = _profile_facts(profile)
     requirement_results: list[RequirementResult] = []
     matched_evidence: dict[tuple[str, str], ProfileEvidence] = {}
@@ -165,6 +168,99 @@ def score_match(
     )
 
 
+def score_semantic_assessment(
+    *,
+    profile_id: str,
+    profile_version: int,
+    profile: ProfileExtract,
+    job_id: str,
+    job_version: int,
+    job: JobExtract,
+    assessment: SemanticMatchAssessment,
+) -> MatchResponse:
+    """Aggregate evidence-grounded semantic assessments into a deterministic score."""
+    if len(assessment.requirements) != len(job.requirements):
+        raise ValueError("The semantic assessment must cover every reviewed job requirement.")
+
+    facts = _profile_facts(profile)
+    facts_by_path = {fact.evidence.path: fact.evidence for fact in facts}
+    requirement_results: list[RequirementResult] = []
+    matched_evidence: dict[tuple[str, str], ProfileEvidence] = {}
+    gaps: list[str] = []
+    must_assessments: list[CriterionAssessment] = []
+    nice_assessments: list[CriterionAssessment] = []
+
+    for requirement, item in zip(job.requirements, assessment.requirements, strict=True):
+        evidence = [facts_by_path[path] for path in item.evidence_paths]
+        result = RequirementResult(
+            description=requirement.description.value,
+            classification=requirement.classification,
+            matched=item.match_strength != "not_evidenced",
+            match_strength=item.match_strength,
+            explanation=item.explanation,
+            supporting_evidence=evidence,
+        )
+        requirement_results.append(result)
+        if requirement.classification == "must":
+            must_assessments.append(item)
+        elif requirement.classification == "nice":
+            nice_assessments.append(item)
+        if result.matched:
+            for supporting_fact in evidence:
+                matched_evidence[(supporting_fact.path, supporting_fact.value)] = supporting_fact
+        if item.match_strength != "strong":
+            gaps.append(requirement.description.value)
+
+    breakdown = [
+        _semantic_factor("must_haves", must_assessments, 60),
+        _semantic_factor("nice_to_haves", nice_assessments, 20),
+    ]
+    notes = [
+        "Strong evidence receives full credit, partial evidence half credit, and unsupported "
+        "requirements no credit. Scores are estimates, not hiring decisions."
+    ]
+
+    location_factor, location_note = _location_factor(profile, job)
+    breakdown.append(location_factor)
+    if location_note:
+        notes.append(location_note)
+
+    if job.seniority is None:
+        breakdown.append(_unscored_factor("seniority", "The job does not specify seniority."))
+    else:
+        seniority = assessment.seniority
+        if seniority is None:
+            raise ValueError("A semantic seniority assessment is required for this job.")
+        breakdown.append(_semantic_factor("seniority", [seniority], 10, singular=True))
+        for path in seniority.evidence_paths:
+            evidence = facts_by_path[path]
+            matched_evidence[(evidence.path, evidence.value)] = evidence
+        if seniority.match_strength != "strong":
+            gaps.append(f"Seniority ({job.seniority.value}): {seniority.explanation}")
+
+    available_points = sum(factor.available_points for factor in breakdown)
+    earned_points = sum(factor.points for factor in breakdown)
+    if not available_points:
+        raise ValueError(
+            "This job has no must-have, nice-to-have, seniority, or location criteria to score."
+        )
+    score = round(100 * earned_points / available_points)
+    return MatchResponse(
+        profile_id=profile_id,
+        profile_version=profile_version,
+        job_id=job_id,
+        job_version=job_version,
+        score=score,
+        label=_label(score),
+        score_cap_applied=False,
+        breakdown=breakdown,
+        requirement_results=requirement_results,
+        matched_evidence=list(matched_evidence.values()),
+        gaps=gaps,
+        notes=notes,
+    )
+
+
 def _profile_facts(profile: ProfileExtract) -> list[_Fact]:
     facts: list[_Fact] = []
 
@@ -182,9 +278,13 @@ def _profile_facts(profile: ProfileExtract) -> list[_Fact]:
                 )
             )
 
+    add("location", profile.location)
     for index, role in enumerate(profile.roles):
         prefix = f"roles[{index}]"
         add(f"{prefix}.title", role.title)
+        add(f"{prefix}.company", role.company)
+        add(f"{prefix}.start_date", role.start_date)
+        add(f"{prefix}.end_date", role.end_date)
         for bullet_index, bullet in enumerate(role.bullets):
             add(f"{prefix}.bullets[{bullet_index}]", bullet)
     for index, item in enumerate(profile.skills):
@@ -196,6 +296,11 @@ def _profile_facts(profile: ProfileExtract) -> list[_Fact]:
     return facts
 
 
+def profile_evidence(profile: ProfileExtract) -> list[ProfileEvidence]:
+    """Return all traceable facts eligible for semantic assessment."""
+    return [fact.evidence for fact in _profile_facts(profile)]
+
+
 def _match_requirement(requirement: JobRequirement, facts: list[_Fact]) -> RequirementResult:
     keywords = _keywords(requirement.description.value)
     if not keywords:
@@ -203,7 +308,8 @@ def _match_requirement(requirement: JobRequirement, facts: list[_Fact]) -> Requi
             description=requirement.description.value,
             classification=requirement.classification,
             matched=False,
-            keyword_coverage=0,
+            match_strength="not_evidenced",
+            explanation="No comparable keywords were found in the candidate profile.",
             supporting_evidence=[],
         )
 
@@ -219,7 +325,8 @@ def _match_requirement(requirement: JobRequirement, facts: list[_Fact]) -> Requi
         description=requirement.description.value,
         classification=requirement.classification,
         matched=matched,
-        keyword_coverage=round(coverage, 3),
+        match_strength="strong" if matched else "not_evidenced",
+        explanation=(f"Deterministic keyword coverage was {coverage:.0%}; the threshold is 60%."),
         supporting_evidence=[fact.evidence for fact in relevant_facts],
     )
 
@@ -247,6 +354,49 @@ def _requirement_factor(
             f"{sum(result.matched for result in results)} of {len(results)} requirements matched; "
             f"this category is weighted at {weight:g} points."
         ),
+    )
+
+
+def _semantic_factor(
+    name: str,
+    assessments: list[CriterionAssessment],
+    weight: float,
+    *,
+    singular: bool = False,
+) -> ScoreFactor:
+    if not assessments:
+        return ScoreFactor(
+            name=name,
+            points=0,
+            available_points=0,
+            scored=False,
+            explanation="No requirements were classified in this category.",
+        )
+    credits: dict[MatchStrength, float] = {
+        "strong": 1,
+        "partial": 0.5,
+        "not_evidenced": 0,
+    }
+    points = weight * sum(credits[item.match_strength] for item in assessments) / len(assessments)
+    if singular:
+        explanation = (
+            f"{assessments[0].match_strength.replace('_', ' ')} evidence: "
+            f"{assessments[0].explanation}"
+        )
+    else:
+        strong = sum(item.match_strength == "strong" for item in assessments)
+        partial = sum(item.match_strength == "partial" for item in assessments)
+        missing = len(assessments) - strong - partial
+        explanation = (
+            f"{strong} strong, {partial} partial, {missing} unsupported across "
+            f"{len(assessments)} requirements; partial evidence earns half credit."
+        )
+    return ScoreFactor(
+        name=name,
+        points=round(points, 3),
+        available_points=weight,
+        scored=True,
+        explanation=explanation,
     )
 
 

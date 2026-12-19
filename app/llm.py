@@ -42,7 +42,9 @@ async def complete[T: BaseModel](
     api_key = os.environ.get("LLM_API_KEY", "").strip()
     model = configured_model()
     if not api_key or not model:
-        raise LLMConfigurationError("Set LLM_API_KEY and LLM_MODEL before extracting a profile.")
+        raise LLMConfigurationError(
+            "Set LLM_API_KEY and LLM_MODEL before using model-powered features."
+        )
     input_rate = _configured_cost_rate("LLM_INPUT_COST_PER_1M_TOKENS_USD")
     output_rate = _configured_cost_rate("LLM_OUTPUT_COST_PER_1M_TOKENS_USD")
 

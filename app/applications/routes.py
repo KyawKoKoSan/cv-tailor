@@ -1,7 +1,9 @@
 """HTTP API for tracking job applications."""
 
 from fastapi import APIRouter, HTTPException, Query
+from openai import OpenAIError
 
+from app import llm
 from app.applications.schemas import (
     ApplicationCreate,
     ApplicationListResponse,
@@ -16,7 +18,7 @@ from app.applications.store import (
     update_application,
 )
 from app.jobs.store import get_latest_confirmed_job
-from app.match.scoring import score_match
+from app.match.semantic import score_match_semantic
 from app.profile.store import get_latest_confirmed_profile
 from app.rewrite.store import get_draft
 
@@ -33,7 +35,7 @@ async def create_tracked_application(request: ApplicationCreate) -> ApplicationR
     if job is None:
         raise HTTPException(status_code=404, detail="No reviewed job version was found.")
     try:
-        match = score_match(
+        match = await score_match_semantic(
             profile_id=request.profile_id,
             profile_version=profile.version,
             profile=profile.profile,
@@ -43,6 +45,15 @@ async def create_tracked_application(request: ApplicationCreate) -> ApplicationR
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except llm.LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except llm.LLMOutputError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except OpenAIError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The model provider request failed. Check the provider configuration and retry.",
+        ) from exc
 
     cv_draft_id, cv_version = _resolve_cv_link(
         request.cv_draft_id,

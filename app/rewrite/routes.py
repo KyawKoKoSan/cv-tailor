@@ -7,7 +7,7 @@ from openai import OpenAIError
 
 from app import llm
 from app.jobs.store import get_latest_confirmed_job
-from app.match.scoring import score_match
+from app.match.semantic import score_match_semantic
 from app.profile.store import get_confirmed_profile_version, get_latest_confirmed_profile
 from app.rewrite.draft import build_diff, draft_cv, validate_claims
 from app.rewrite.export import export_docx, export_pdf
@@ -42,7 +42,7 @@ async def create_cv_draft(request: DraftRequest) -> CvDraftResponse:
     if job is None:
         raise HTTPException(status_code=404, detail="No reviewed job version was found.")
     try:
-        match = score_match(
+        match = await score_match_semantic(
             profile_id=request.profile_id,
             profile_version=profile.version,
             profile=profile.profile,

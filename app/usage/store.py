@@ -164,12 +164,28 @@ def _event_response(row: sqlite3.Row) -> UsageEventResponse:
 
 
 def _initialize(connection: sqlite3.Connection) -> None:
+    connection.execute("BEGIN IMMEDIATE")
+    table = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'llm_usage'"
+    ).fetchone()
+    if table is None:
+        _create_usage_table(connection)
+    elif "match_scoring" not in table["sql"]:
+        _migrate_usage_table(connection)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS llm_usage_created_at_idx ON llm_usage(created_at DESC)"
+    )
+
+
+def _create_usage_table(connection: sqlite3.Connection) -> None:
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS llm_usage (
+        CREATE TABLE llm_usage (
             usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
             operation TEXT NOT NULL CHECK (
-                operation IN ('profile_extraction', 'job_extraction', 'cv_drafting')
+                operation IN (
+                    'profile_extraction', 'job_extraction', 'cv_drafting', 'match_scoring'
+                )
             ),
             requested_model TEXT NOT NULL,
             returned_model TEXT,
@@ -185,6 +201,20 @@ def _initialize(connection: sqlite3.Connection) -> None:
         )
         """
     )
+
+
+def _migrate_usage_table(connection: sqlite3.Connection) -> None:
+    connection.execute("DROP INDEX IF EXISTS llm_usage_created_at_idx")
+    connection.execute("ALTER TABLE llm_usage RENAME TO llm_usage_legacy")
+    _create_usage_table(connection)
     connection.execute(
-        "CREATE INDEX IF NOT EXISTS llm_usage_created_at_idx ON llm_usage(created_at DESC)"
+        "INSERT INTO llm_usage "
+        "(usage_id, operation, requested_model, returned_model, input_tokens, output_tokens, "
+        "input_rate_per_million_usd, output_rate_per_million_usd, estimated_cost_usd, "
+        "latency_ms, outcome, error_type, created_at) "
+        "SELECT usage_id, operation, requested_model, returned_model, input_tokens, "
+        "output_tokens, input_rate_per_million_usd, output_rate_per_million_usd, "
+        "estimated_cost_usd, latency_ms, outcome, error_type, created_at "
+        "FROM llm_usage_legacy"
     )
+    connection.execute("DROP TABLE llm_usage_legacy")
