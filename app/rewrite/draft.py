@@ -1,0 +1,275 @@
+"""Generate and validate a tailored CV draft."""
+
+from __future__ import annotations
+
+import difflib
+import re
+import uuid
+from importlib.resources import files
+
+from openai.types.chat import (
+    ChatCompletionMessageParam,
+    ChatCompletionSystemMessageParam,
+    ChatCompletionUserMessageParam,
+)
+from pydantic import ValidationError
+
+from app import llm
+from app.jobs.schemas import JobExtract
+from app.match.schemas import MatchResponse
+from app.profile.schemas import EvidenceText, ProfileExtract, ProfileVersionResponse
+from app.rewrite.schemas import (
+    ClaimViolation,
+    CvClaim,
+    CvDocument,
+    CvDraftResponse,
+    DraftRequest,
+)
+from app.rewrite.store import save_draft
+
+PROMPT_VERSION = "draft_cv_v1"
+_TOKEN_PATTERN = re.compile(r"\.net|c\+\+|c#|[a-z0-9]+")
+
+
+async def draft_cv(
+    request: DraftRequest,
+    profile: ProfileVersionResponse,
+    job: JobExtract,
+    job_version: int,
+    match: MatchResponse,
+) -> CvDraftResponse:
+    """Generate a claim-linked CV only for an eligible match."""
+    if match.label not in {"strong_fit", "tailor"}:
+        raise llm.LLMOutputError(
+            "Tailored CV drafts are available only for strong_fit or tailor matches."
+        )
+
+    messages = _messages(profile.profile, job, match)
+    document: CvDocument | None = None
+    violations: list[ClaimViolation] = []
+    for attempt in range(2):
+        try:
+            document = await llm.complete(messages, CvDocument)
+            violations = validate_claims(document, profile.profile)
+            if not violations:
+                break
+        except ValidationError as exc:
+            violations = [
+                ClaimViolation(path="document", message=str(exc.errors(include_url=False)))
+            ]
+        if attempt == 1:
+            document = None
+            break
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "The proposed CV failed claim validation. Correct the document and return "
+                    f"the complete document. Violations: {violations}"
+                ),
+            }
+        )
+
+    if document is None or violations:
+        raise llm.LLMOutputError(
+            "The model returned claims that could not be verified against the confirmed profile."
+        )
+
+    draft_id = uuid.uuid4().hex
+    diff = _build_diff(profile.profile, document)
+    created_at = save_draft(
+        draft_id=draft_id,
+        profile_id=request.profile_id,
+        profile_version=profile.version,
+        job_id=request.job_id,
+        job_version=job_version,
+        match=match,
+        document=document,
+        diff=diff,
+    )
+    return CvDraftResponse(
+        draft_id=draft_id,
+        version=1,
+        profile_id=request.profile_id,
+        profile_version=profile.version,
+        job_id=request.job_id,
+        job_version=job_version,
+        match_score=match.score,
+        match_label=match.label,
+        created_at=created_at,
+        document=document,
+        claim_violations=[],
+        diff=diff,
+    )
+
+
+def validate_claims(document: CvDocument, profile: ProfileExtract) -> list[ClaimViolation]:
+    """Ensure every claim cites a real profile path and does not add new numeric facts."""
+    facts = _profile_facts(profile)
+    violations: list[ClaimViolation] = []
+
+    def check(path: str, claim: CvClaim | None) -> None:
+        if claim is None:
+            return
+        unsupported_paths = [source for source in claim.source_paths if source not in facts]
+        if unsupported_paths:
+            violations.append(
+                ClaimViolation(
+                    path=path,
+                    message=f"Unknown source paths: {', '.join(unsupported_paths)}.",
+                )
+            )
+            return
+        source_text = " ".join(facts[source] for source in claim.source_paths)
+        source_numbers = set(re.findall(r"\d+(?:[.,]\d+)?", source_text))
+        claim_numbers = set(re.findall(r"\d+(?:[.,]\d+)?", claim.text))
+        missing_numbers = sorted(claim_numbers - source_numbers)
+        if missing_numbers:
+            violations.append(
+                ClaimViolation(
+                    path=path,
+                    message=f"Numeric claims are not supported by the cited profile fields: "
+                    f"{', '.join(missing_numbers)}.",
+                )
+            )
+        if not _has_source_language(claim.text, source_text):
+            violations.append(
+                ClaimViolation(
+                    path=path,
+                    message=(
+                        "The claim has insufficient wording overlap with its cited profile fields."
+                    ),
+                )
+            )
+
+    check("full_name", document.full_name)
+    check("location", document.location)
+    check("summary", document.summary)
+    for index, item in enumerate(document.skills):
+        check(f"skills[{index}]", item)
+    for index, experience in enumerate(document.experience):
+        prefix = f"experience[{index}]"
+        check(f"{prefix}.title", experience.title)
+        check(f"{prefix}.company", experience.company)
+        check(f"{prefix}.start_date", experience.start_date)
+        check(f"{prefix}.end_date", experience.end_date)
+        for bullet_index, bullet in enumerate(experience.bullets):
+            check(f"{prefix}.bullets[{bullet_index}]", bullet)
+    for index, item in enumerate(document.education):
+        check(f"education[{index}]", item)
+    for index, item in enumerate(document.languages):
+        check(f"languages[{index}]", item)
+    return violations
+
+
+def _messages(
+    profile: ProfileExtract,
+    job: JobExtract,
+    match: MatchResponse,
+) -> list[ChatCompletionMessageParam]:
+    prompt = (
+        files("app.rewrite")
+        .joinpath("prompts", f"{PROMPT_VERSION}.txt")
+        .read_text(encoding="utf-8")
+    )
+    system_message: ChatCompletionSystemMessageParam = {"role": "system", "content": prompt}
+    user_message: ChatCompletionUserMessageParam = {
+        "role": "user",
+        "content": (
+            f"Confirmed profile:\n{profile.model_dump_json(indent=2)}\n\n"
+            f"Reviewed job:\n{job.model_dump_json(indent=2)}\n\n"
+            f"Explainable match:\n{match.model_dump_json(indent=2)}"
+        ),
+    }
+    return [system_message, user_message]
+
+
+def _profile_facts(profile: ProfileExtract) -> dict[str, str]:
+    facts: dict[str, str] = {}
+
+    def add(path: str, item: EvidenceText | None) -> None:
+        if item is not None:
+            facts[path] = item.value
+
+    add("full_name", profile.full_name)
+    add("location", profile.location)
+    for index, role in enumerate(profile.roles):
+        prefix = f"roles[{index}]"
+        add(f"{prefix}.title", role.title)
+        add(f"{prefix}.company", role.company)
+        add(f"{prefix}.start_date", role.start_date)
+        add(f"{prefix}.end_date", role.end_date)
+        for bullet_index, bullet in enumerate(role.bullets):
+            add(f"{prefix}.bullets[{bullet_index}]", bullet)
+    for index, item in enumerate(profile.skills):
+        add(f"skills[{index}]", item)
+    for index, item in enumerate(profile.education):
+        add(f"education[{index}]", item)
+    for index, item in enumerate(profile.languages):
+        add(f"languages[{index}]", item)
+    return facts
+
+
+def _has_source_language(claim: str, source: str) -> bool:
+    claim_tokens = set(_TOKEN_PATTERN.findall(claim.casefold()))
+    source_tokens = set(_TOKEN_PATTERN.findall(source.casefold()))
+    meaningful = claim_tokens - {
+        "a",
+        "an",
+        "and",
+        "as",
+        "at",
+        "by",
+        "for",
+        "in",
+        "of",
+        "on",
+        "the",
+        "to",
+        "with",
+    }
+    if not meaningful:
+        return True
+    return len(meaningful & source_tokens) / len(meaningful) >= 0.25
+
+
+def _build_diff(profile: ProfileExtract, document: CvDocument) -> str:
+    before = _plain_profile(profile).splitlines(keepends=True)
+    after = _plain_document(document).splitlines(keepends=True)
+    return "".join(
+        difflib.unified_diff(before, after, fromfile="confirmed-profile", tofile="tailored-cv")
+    )
+
+
+def _plain_profile(profile: ProfileExtract) -> str:
+    lines: list[str] = []
+    if profile.full_name:
+        lines.append(profile.full_name.value)
+    if profile.location:
+        lines.append(profile.location.value)
+    for role in profile.roles:
+        lines.append(f"{role.title.value} — {role.company.value}")
+        for bullet in role.bullets:
+            lines.append(f"- {bullet.value}")
+    if profile.skills:
+        lines.append("Skills: " + ", ".join(item.value for item in profile.skills))
+    return "\n".join(lines) + "\n"
+
+
+def _plain_document(document: CvDocument) -> str:
+    lines = [document.full_name.text]
+    if document.location:
+        lines.append(document.location.text)
+    if document.summary:
+        lines.extend(("Summary", document.summary.text))
+    if document.skills:
+        lines.append("Skills: " + ", ".join(item.text for item in document.skills))
+    for experience in document.experience:
+        lines.append(f"{experience.title.text} — {experience.company.text}")
+        for bullet in experience.bullets:
+            lines.append(f"- {bullet.text}")
+    if document.education:
+        lines.append("Education: " + "; ".join(item.text for item in document.education))
+    if document.languages:
+        lines.append("Languages: " + ", ".join(item.text for item in document.languages))
+    return "\n".join(lines) + "\n"

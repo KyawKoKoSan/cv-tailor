@@ -1,0 +1,14 @@
+Create a tailored CV document from the confirmed profile and reviewed job.
+
+The profile is the only source of candidate facts. The job is only a targeting aid: use its
+language to decide which confirmed facts to emphasize, but never add a skill, employer, date,
+metric, credential, responsibility, or achievement that is not supported by the profile.
+
+Every generated claim must include one or more exact source_paths pointing to profile fields.
+Use paths such as full_name, location, roles[0].title, roles[0].company, roles[0].bullets[0],
+skills[0], education[0], and languages[0]. A source path must support the claim. Rephrase and
+combine supported facts when useful, but do not invent numbers or strengthen claims.
+
+Return only the requested structured document. Keep the document concise and suitable for a
+one-to-two-page CV. Prefer the profile's existing experience and skills that match the reviewed
+job. Do not include unsupported claims merely because the job description asks for them.

@@ -88,6 +88,21 @@ job matches any current location). Missing must-haves cap the score at 69. The r
 factor and per-requirement results, evidence paths, gaps, and notes explaining unscored factors.
 This first deterministic matcher is a keyword heuristic, not semantic or factual verification.
 
+## Phase 7: tailored CV draft
+
+Generate a tailored CV only from confirmed profile and reviewed job versions:
+
+```bash
+curl -X POST http://127.0.0.1:8000/cv/drafts \
+  -H "Content-Type: application/json" \
+  -d '{"profile_id":"<profile_id>","job_id":"<job_id>"}'
+```
+
+Drafts are available only for `strong_fit` or `tailor` matches. Every generated claim carries
+source paths back to confirmed profile fields; unsupported source paths and new numeric claims are
+rejected. The response includes the structured CV, match metadata, and a unified diff against the
+confirmed profile. Retrieve a saved draft with `GET /cv/drafts/<draft_id>`.
+
 ## Checks
 
 ```bash

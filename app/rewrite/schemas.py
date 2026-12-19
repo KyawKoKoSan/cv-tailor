@@ -1,0 +1,61 @@
+"""Schemas for tailored CV drafts and claim provenance."""
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CvClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=1_000)
+    source_paths: list[str] = Field(min_length=1, max_length=8)
+
+
+class CvExperience(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: CvClaim
+    company: CvClaim
+    start_date: CvClaim | None = None
+    end_date: CvClaim | None = None
+    bullets: list[CvClaim] = Field(max_length=12)
+
+
+class CvDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: CvClaim
+    location: CvClaim | None = None
+    summary: CvClaim | None = None
+    skills: list[CvClaim] = Field(max_length=40)
+    experience: list[CvExperience] = Field(max_length=15)
+    education: list[CvClaim] = Field(max_length=6)
+    languages: list[CvClaim] = Field(max_length=12)
+
+
+class DraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    job_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class ClaimViolation(BaseModel):
+    path: str
+    message: str
+
+
+class CvDraftResponse(BaseModel):
+    draft_id: str
+    version: int
+    profile_id: str
+    profile_version: int
+    job_id: str
+    job_version: int
+    match_score: int
+    match_label: str
+    created_at: datetime
+    document: CvDocument
+    claim_violations: list[ClaimViolation]
+    diff: str
