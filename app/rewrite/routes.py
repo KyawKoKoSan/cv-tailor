@@ -1,15 +1,23 @@
 """HTTP routes for tailored CV drafts."""
 
-from fastapi import APIRouter, HTTPException
+from html import escape
+
+from fastapi import APIRouter, HTTPException, Response
 from openai import OpenAIError
 
 from app import llm
 from app.jobs.store import get_latest_confirmed_job
 from app.match.scoring import score_match
-from app.profile.store import get_latest_confirmed_profile
-from app.rewrite.draft import draft_cv
-from app.rewrite.schemas import CvDraftResponse, DraftRequest
-from app.rewrite.store import get_draft
+from app.profile.store import get_confirmed_profile_version, get_latest_confirmed_profile
+from app.rewrite.draft import build_diff, draft_cv, validate_claims
+from app.rewrite.export import export_docx, export_pdf
+from app.rewrite.schemas import (
+    CvDocument,
+    CvDraftResponse,
+    CvDraftVersionsResponse,
+    DraftRequest,
+)
+from app.rewrite.store import get_draft, get_draft_versions, save_edited_draft
 
 router = APIRouter(prefix="/cv", tags=["CV drafts"])
 
@@ -74,3 +82,240 @@ async def read_cv_draft(draft_id: str) -> CvDraftResponse:
     if draft is None:
         raise HTTPException(status_code=404, detail="CV draft not found.")
     return draft
+
+
+@router.get(
+    "/drafts/{draft_id}/versions",
+    response_model=CvDraftVersionsResponse,
+    responses={404: {"description": "CV draft was not found"}},
+)
+async def read_cv_draft_versions(draft_id: str) -> CvDraftVersionsResponse:
+    """Return all saved versions of a tailored CV draft."""
+    versions = get_draft_versions(draft_id)
+    if versions is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    return versions
+
+
+@router.get(
+    "/drafts/{draft_id}/editor",
+    response_class=Response,
+    responses={404: {"description": "CV draft was not found"}},
+)
+async def cv_draft_editor(draft_id: str) -> Response:
+    """Serve a minimal browser editor and live CV preview."""
+    if get_draft(draft_id) is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    safe_id = escape(draft_id, quote=True)
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review tailored CV</title>
+  <style>
+    :root {{ color-scheme: light; font-family: Arial, sans-serif; color: #172b3a; }}
+    body {{ margin: 0; background: #f3f6f8; }}
+    main {{ max-width: 1180px; margin: 0 auto; padding: 24px; }}
+    h1 {{ margin: 0 0 16px; }}
+    .layout {{ display: grid; grid-template-columns: minmax(300px, 1fr)
+      minmax(320px, 1fr); gap: 20px; }}
+    .panel, #preview {{ background: white; border: 1px solid #d5dee5;
+      border-radius: 8px; padding: 20px; }}
+    textarea {{ box-sizing: border-box; width: 100%; min-height: 65vh;
+      font: 13px/1.5 ui-monospace, monospace; }}
+    button, a {{ display: inline-block; margin: 12px 8px 0 0;
+      padding: 9px 13px; border-radius: 5px; }}
+    button {{ color: white; background: #176b87; border: 0; cursor: pointer; }}
+    a {{ color: #176b87; }}
+    #status {{ min-height: 1.5em; }}
+    #preview {{ line-height: 1.5; }}
+    #preview h1 {{ text-align: center; color: #234e70; }}
+    #preview h2 {{ color: #234e70; font-size: 1.05rem; border-bottom: 1px solid #d5dee5; }}
+    #preview h3 {{ font-size: 1rem; margin-bottom: 4px; }}
+    #preview ul {{ margin-top: 4px; }}
+    @media (max-width: 760px) {{
+      .layout {{ grid-template-columns: 1fr; }}
+      textarea {{ min-height: 40vh; }}
+    }}
+    @media print {{
+      body {{ background: white; }}
+      main {{ max-width: none; padding: 0; }}
+      h1.page-title, .editor-panel {{ display: none; }}
+      .layout {{ display: block; }}
+      #preview {{ border: 0; padding: 0; }}
+    }}
+  </style>
+</head>
+<body>
+<main>
+  <h1 class="page-title">Review and edit your tailored CV</h1>
+  <div class="layout">
+    <section class="panel editor-panel">
+      <label for="document">Edit the CV JSON. Keep source_paths attached to supported
+        claims.</label>
+      <textarea id="document" spellcheck="false"></textarea>
+      <div>
+        <button id="save" type="button">Save as new version</button>
+        <button id="print" type="button">Print / Save PDF</button>
+        <a href="/cv/drafts/{safe_id}/export.docx">Download Word</a>
+        <a href="/cv/drafts/{safe_id}/export.pdf">Download PDF</a>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+    <section id="preview" aria-label="CV preview"></section>
+  </div>
+</main>
+<script>
+const draftId = "{safe_id}";
+const editor = document.querySelector("#document");
+const preview = document.querySelector("#preview");
+const status = document.querySelector("#status");
+const add = (parent, tag, text, className) => {{
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}};
+const section = (title, values) => {{
+  if (!values || !values.length) return;
+  add(preview, "h2", title);
+  const list = add(preview, "ul");
+  values.forEach(value => add(list, "li", value));
+}};
+const render = doc => {{
+  preview.replaceChildren();
+  add(preview, "h1", doc.full_name.text);
+  if (doc.location) add(preview, "p", doc.location.text);
+  if (doc.summary) {{
+    add(preview, "h2", "Professional Summary");
+    add(preview, "p", doc.summary.text);
+  }}
+  section("Skills", doc.skills.map(item => item.text));
+  if (doc.experience.length) {{
+    add(preview, "h2", "Experience");
+    doc.experience.forEach(role => {{
+      add(preview, "h3", role.title.text + " | " + role.company.text);
+      const dates = [role.start_date?.text, role.end_date?.text].filter(Boolean).join(" – ");
+      if (dates) add(preview, "p", dates);
+      if (role.bullets.length) {{
+        const bullets = add(preview, "ul");
+        role.bullets.forEach(item => add(bullets, "li", item.text));
+      }}
+    }});
+  }}
+  section("Education", doc.education.map(item => item.text));
+  section("Languages", doc.languages.map(item => item.text));
+}};
+const readEditor = () => JSON.parse(editor.value);
+editor.addEventListener("input", () => {{
+  try {{ render(readEditor()); status.textContent = ""; }}
+  catch {{ status.textContent = "The JSON is not valid yet; preview is unchanged."; }}
+}});
+document.querySelector("#save").addEventListener("click", async () => {{
+  try {{
+    const response = await fetch("/cv/drafts/" + draftId, {{
+      method: "PUT",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify(readEditor())
+    }});
+    const result = await response.json();
+    if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+    editor.value = JSON.stringify(result.document, null, 2);
+    render(result.document);
+    status.textContent = "Saved as version " + result.version + ".";
+  }} catch (error) {{ status.textContent = "Save failed: " + error.message; }}
+}});
+document.querySelector("#print").addEventListener("click", () => window.print());
+fetch("/cv/drafts/" + draftId)
+  .then(response => {{
+    if (!response.ok) throw new Error("Could not load CV draft.");
+    return response.json();
+  }})
+  .then(data => {{ editor.value = JSON.stringify(data.document, null, 2); render(data.document); }})
+  .catch(error => {{ status.textContent = error.message; }});
+</script>
+</body>
+</html>"""
+    return Response(content=html, media_type="text/html; charset=utf-8")
+
+
+@router.put(
+    "/drafts/{draft_id}",
+    response_model=CvDraftResponse,
+    responses={
+        404: {"description": "CV draft or its confirmed profile was not found"},
+        422: {"description": "Edited CV contains unsupported claims"},
+    },
+)
+async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
+    """Save validated user edits as a new immutable CV draft version."""
+    current = get_draft(draft_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    profile = get_confirmed_profile_version(current.profile_id, current.profile_version)
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="The confirmed profile version used by this draft was not found.",
+        )
+    violations = validate_claims(document, profile.profile)
+    if violations:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": (
+                    "Edited CV contains claims that are unsupported by the confirmed profile."
+                ),
+                "claim_violations": [item.model_dump() for item in violations],
+            },
+        )
+    saved = save_edited_draft(
+        draft_id,
+        document,
+        build_diff(profile.profile, document),
+    )
+    if saved is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    return saved
+
+
+@router.get(
+    "/drafts/{draft_id}/export.docx",
+    responses={404: {"description": "CV draft was not found"}},
+)
+async def download_cv_docx(draft_id: str) -> Response:
+    """Download the latest saved CV draft as a Word document."""
+    draft = get_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    return Response(
+        content=export_docx(draft.document),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="cv-tailored-{draft_id}-v{draft.version}.docx"'
+            )
+        },
+    )
+
+
+@router.get(
+    "/drafts/{draft_id}/export.pdf",
+    responses={404: {"description": "CV draft was not found"}},
+)
+async def download_cv_pdf(draft_id: str) -> Response:
+    """Download the latest saved CV draft as a PDF."""
+    draft = get_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    return Response(
+        content=export_pdf(draft.document),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="cv-tailored-{draft_id}-v{draft.version}.pdf"'
+            )
+        },
+    )

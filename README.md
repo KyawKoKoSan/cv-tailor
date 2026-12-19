@@ -103,6 +103,19 @@ source paths back to confirmed profile fields; unsupported source paths and new 
 rejected. The response includes the structured CV, match metadata, and a unified diff against the
 confirmed profile. Retrieve a saved draft with `GET /cv/drafts/<draft_id>`.
 
+To edit, copy the response's `document` object, update its `text` fields in JSON, and submit the
+whole document to `PUT /cv/drafts/<draft_id>`. Keep each claim's `source_paths` tied to facts in
+the confirmed profile. Each accepted edit is saved as a new version. Review history with
+`GET /cv/drafts/<draft_id>/versions`, or download the latest version using:
+
+```text
+GET /cv/drafts/<draft_id>/export.docx
+GET /cv/drafts/<draft_id>/export.pdf
+```
+
+In the API docs, each download endpoint returns a file response. Exports use the same structured
+CV content and a consistent one-column layout; editing and preview are currently API/JSON-based.
+
 ## Checks
 
 ```bash

@@ -59,3 +59,9 @@ class CvDraftResponse(BaseModel):
     document: CvDocument
     claim_violations: list[ClaimViolation]
     diff: str
+
+
+class CvDraftVersionsResponse(BaseModel):
+    draft_id: str
+    current_version: int
+    versions: list[CvDraftResponse]

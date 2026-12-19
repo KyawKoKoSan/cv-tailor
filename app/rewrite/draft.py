@@ -76,7 +76,7 @@ async def draft_cv(
         )
 
     draft_id = uuid.uuid4().hex
-    diff = _build_diff(profile.profile, document)
+    diff = build_diff(profile.profile, document)
     created_at = save_draft(
         draft_id=draft_id,
         profile_id=request.profile_id,
@@ -233,7 +233,7 @@ def _has_source_language(claim: str, source: str) -> bool:
     return len(meaningful & source_tokens) / len(meaningful) >= 0.25
 
 
-def _build_diff(profile: ProfileExtract, document: CvDocument) -> str:
+def build_diff(profile: ProfileExtract, document: CvDocument) -> str:
     before = _plain_profile(profile).splitlines(keepends=True)
     after = _plain_document(document).splitlines(keepends=True)
     return "".join(

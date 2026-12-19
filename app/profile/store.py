@@ -97,6 +97,20 @@ def get_latest_confirmed_profile(profile_id: str) -> ProfileVersionResponse | No
     return _to_version(profile_id, row) if row is not None else None
 
 
+def get_confirmed_profile_version(profile_id: str, version: int) -> ProfileVersionResponse | None:
+    """Return one exact confirmed profile version."""
+    if not _valid_profile_id(profile_id):
+        return None
+    with database_connection() as connection:
+        _initialize(connection)
+        row = connection.execute(
+            "SELECT version, confirmed, created_at, profile_json, metadata_json "
+            "FROM profile_versions WHERE profile_id = ? AND version = ? AND confirmed = 1",
+            (profile_id, version),
+        ).fetchone()
+    return _to_version(profile_id, row) if row is not None else None
+
+
 def _append_version(
     profile_id: str,
     profile: ProfileExtract,

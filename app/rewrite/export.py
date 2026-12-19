@@ -1,0 +1,202 @@
+"""Generate Word and PDF files from a structured CV document."""
+
+from __future__ import annotations
+
+from html import escape
+from io import BytesIO
+
+from docx import Document
+from docx.document import Document as DocumentType
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import Inches, Pt, RGBColor
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    Flowable,
+    KeepTogether,
+    Paragraph,
+    SimpleDocTemplate,
+)
+
+from app.rewrite.schemas import CvDocument
+
+_SECTION_COLOR = "234E70"
+
+
+def export_docx(document: CvDocument) -> bytes:
+    output = BytesIO()
+    word = Document()
+    section = word.sections[0]
+    section.top_margin = Inches(0.55)
+    section.bottom_margin = Inches(0.55)
+    section.left_margin = Inches(0.7)
+    section.right_margin = Inches(0.7)
+
+    title = word.add_paragraph()
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = title.add_run(document.full_name.text)
+    run.bold = True
+    run.font.size = Pt(20)
+    run.font.color.rgb = RGBColor.from_string(_SECTION_COLOR)
+    if document.location:
+        contact = word.add_paragraph(document.location.text)
+        contact.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    if document.summary:
+        _docx_heading(word, "Professional Summary")
+        word.add_paragraph(document.summary.text)
+    if document.skills:
+        _docx_heading(word, "Skills")
+        word.add_paragraph(" • ".join(item.text for item in document.skills))
+    if document.experience:
+        _docx_heading(word, "Experience")
+        for item in document.experience:
+            title_line = word.add_paragraph()
+            role = title_line.add_run(item.title.text)
+            role.bold = True
+            title_line.add_run(f" | {item.company.text}")
+            dates = _date_range(
+                item.start_date.text if item.start_date else None,
+                item.end_date.text if item.end_date else None,
+            )
+            if dates:
+                date_line = word.add_paragraph(dates)
+                date_line.paragraph_format.space_after = Pt(2)
+            for bullet in item.bullets:
+                paragraph = word.add_paragraph(style="List Bullet")
+                paragraph.paragraph_format.space_after = Pt(2)
+                paragraph.add_run(bullet.text)
+    if document.education:
+        _docx_heading(word, "Education")
+        for item in document.education:
+            word.add_paragraph(item.text)
+    if document.languages:
+        _docx_heading(word, "Languages")
+        word.add_paragraph(", ".join(item.text for item in document.languages))
+
+    word.save(output)
+    return output.getvalue()
+
+
+def export_pdf(document: CvDocument) -> bytes:
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    name_style = ParagraphStyle(
+        "CvName",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=20,
+        leading=24,
+        textColor=colors.HexColor(f"#{_SECTION_COLOR}"),
+        alignment=TA_CENTER,
+        spaceAfter=3,
+    )
+    contact_style = ParagraphStyle(
+        "CvContact",
+        parent=styles["Normal"],
+        alignment=TA_CENTER,
+        spaceAfter=10,
+    )
+    section_style = ParagraphStyle(
+        "CvSection",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=12,
+        leading=14,
+        textColor=colors.HexColor(f"#{_SECTION_COLOR}"),
+        spaceBefore=9,
+        spaceAfter=4,
+        keepWithNext=True,
+    )
+    role_style = ParagraphStyle(
+        "CvRole",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        spaceBefore=3,
+        spaceAfter=2,
+        keepWithNext=True,
+    )
+    body_style = ParagraphStyle(
+        "CvBody",
+        parent=styles["BodyText"],
+        fontSize=9.5,
+        leading=12,
+        spaceAfter=3,
+    )
+    bullet_style = ParagraphStyle(
+        "CvBullet",
+        parent=body_style,
+        leftIndent=12,
+        firstLineIndent=-8,
+        bulletIndent=0,
+    )
+    story: list[Flowable] = [
+        Paragraph(escape(document.full_name.text), name_style),
+    ]
+    if document.location:
+        story.append(Paragraph(escape(document.location.text), contact_style))
+    if document.summary:
+        _pdf_section(story, "Professional Summary", section_style)
+        story.append(Paragraph(escape(document.summary.text), body_style))
+    if document.skills:
+        _pdf_section(story, "Skills", section_style)
+        skills = " • ".join(escape(item.text) for item in document.skills)
+        story.append(Paragraph(skills, body_style))
+    if document.experience:
+        _pdf_section(story, "Experience", section_style)
+        for item in document.experience:
+            heading = f"{escape(item.title.text)} | {escape(item.company.text)}"
+            dates = _date_range(
+                item.start_date.text if item.start_date else None,
+                item.end_date.text if item.end_date else None,
+            )
+            if dates:
+                heading += f" <font name='Helvetica'>| {escape(dates)}</font>"
+            block: list[Flowable] = [Paragraph(heading, role_style)]
+            block.extend(
+                Paragraph(f"&#8226; {escape(bullet.text)}", bullet_style) for bullet in item.bullets
+            )
+            story.append(KeepTogether(block))
+    if document.education:
+        _pdf_section(story, "Education", section_style)
+        story.extend(Paragraph(escape(item.text), body_style) for item in document.education)
+    if document.languages:
+        _pdf_section(story, "Languages", section_style)
+        languages = ", ".join(escape(item.text) for item in document.languages)
+        story.append(Paragraph(languages, body_style))
+
+    pdf = SimpleDocTemplate(
+        output,
+        pagesize=letter,
+        rightMargin=0.65 * inch,
+        leftMargin=0.65 * inch,
+        topMargin=0.5 * inch,
+        bottomMargin=0.5 * inch,
+        title=document.full_name.text,
+        author="CV Tailor",
+    )
+    pdf.build(story)
+    return output.getvalue()
+
+
+def _docx_heading(document: DocumentType, title: str) -> None:
+    paragraph = document.add_paragraph()
+    paragraph.paragraph_format.space_before = Pt(8)
+    paragraph.paragraph_format.space_after = Pt(4)
+    run = paragraph.add_run(title.upper())
+    run.bold = True
+    run.font.size = Pt(11)
+    run.font.color.rgb = RGBColor.from_string(_SECTION_COLOR)
+
+
+def _pdf_section(story: list[Flowable], title: str, style: ParagraphStyle) -> None:
+    story.append(Paragraph(escape(title), style))
+
+
+def _date_range(start: str | None, end: str | None) -> str:
+    if start and end:
+        return f"{start} – {end}"
+    return start or end or ""
