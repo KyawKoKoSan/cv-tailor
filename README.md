@@ -138,6 +138,49 @@ When marking an application `tailored`, attach its CV draft using `cv_draft_id`;
 and job. The application stores the match score and profile/job versions from creation, along with
 the selected CV draft version.
 
+## Phase 10: background batch processing
+
+Batch work uses SAQ and Redis. Start Redis and configure `SAQ_REDIS_URL` in `.env`:
+
+```bash
+docker run --name cv-tailor-redis -p 6379:6379 -d redis:7-alpine
+```
+
+In a second terminal, start the worker; keep the API running in another terminal:
+
+```bash
+uv run --env-file .env python -m saq app.batches.worker.settings
+uv run --env-file .env uvicorn app.main:app --reload
+```
+
+Queue multiple job descriptions for extraction (1–25 descriptions, each 20–40,000 characters):
+
+```bash
+curl -X POST http://127.0.0.1:8000/batches/job-extractions \
+  -H "Content-Type: application/json" \
+  -d '{"descriptions":["Paste the first complete job description here.","Paste another complete job description here."]}'
+```
+
+After confirming the resulting job versions, queue tailored CV drafts for one confirmed profile:
+
+```bash
+curl -X POST http://127.0.0.1:8000/batches/cv-drafts \
+  -H "Content-Type: application/json" \
+  -d '{"profile_id":"<profile_id>","job_ids":["<reviewed_job_id_1>","<reviewed_job_id_2>"]}'
+```
+
+Both submissions return a `batch_id` and per-item IDs. Poll `GET /batches/<batch_id>` to see
+queued, running, completed, and failed counts, plus each item's attempts and resulting `job_id` or
+`draft_id`. CV drafts still require a strong-fit or tailor match; an ineligible job is reported as a
+failed item without stopping the rest of the batch.
+
+Descriptions and profile/job references are stored in SQLite. SAQ receives only each batch item ID;
+it does not receive pasted job text or CV contents. Worker concurrency defaults to 3, each item has
+a 120-second timeout, and SAQ retries failures twice with backoff. These settings can be changed
+with `BATCH_WORKER_CONCURRENCY`, `BATCH_ITEM_TIMEOUT_SECONDS`, and `BATCH_MAX_RETRIES`.
+Submissions return `503` when Redis is unavailable; inspect the returned batch ID because items
+accepted before a queue failure may still process. Batch work is not run synchronously as a fallback.
+
 ## Checks
 
 ```bash
