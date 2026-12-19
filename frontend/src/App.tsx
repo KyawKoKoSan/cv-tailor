@@ -1,0 +1,1296 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
+  BriefcaseBusiness,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  CircleHelp,
+  ClipboardCheck,
+  FileCheck2,
+  FileText,
+  Gauge,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Upload,
+  UserRound,
+  X,
+} from 'lucide-react'
+import { api } from './api'
+import type {
+  Application,
+  ApplicationStatus,
+  Batch,
+  CvDocument,
+  CvDraft,
+  EvidenceText,
+  Job,
+  JobEvidenceText,
+  JobRequirement,
+  MatchResult,
+  Profile,
+  Role,
+} from './types'
+import './App.css'
+
+type View = 'overview' | 'profile' | 'jobs' | 'applications'
+type SavedJob = { id: string; title: string; company: string }
+
+const PROFILE_KEY = 'cv-tailor.profile-id'
+const JOBS_KEY = 'cv-tailor.saved-jobs'
+const ACTIVE_JOB_KEY = 'cv-tailor.active-job-id'
+const BATCH_KEY = 'cv-tailor.batch-id'
+const APPLICATION_STATUSES: ApplicationStatus[] = [
+  'saved',
+  'tailored',
+  'applied',
+  'interview',
+  'offer',
+  'rejected',
+  'skipped',
+]
+
+function readSavedJobs(): SavedJob[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(JOBS_KEY) ?? '[]')
+    return Array.isArray(value) ? value as SavedJob[] : []
+  } catch {
+    return []
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+}
+
+function displayLabel(value: string): string {
+  return value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function App() {
+  const [view, setView] = useState<View>('overview')
+  const [profileId, setProfileId] = useState(() => localStorage.getItem(PROFILE_KEY) ?? '')
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [profileConfirmed, setProfileConfirmed] = useState(false)
+  const [savedJobs, setSavedJobs] = useState<SavedJob[]>(readSavedJobs)
+  const [activeJobId, setActiveJobId] = useState(() => localStorage.getItem(ACTIVE_JOB_KEY) ?? '')
+  const [job, setJob] = useState<Job | null>(null)
+  const [jobConfirmed, setJobConfirmed] = useState(false)
+  const [match, setMatch] = useState<MatchResult | null>(null)
+  const [draft, setDraft] = useState<CvDraft | null>(null)
+  const [applications, setApplications] = useState<Application[]>([])
+  const [batch, setBatch] = useState<Batch | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [jobText, setJobText] = useState('')
+  const [batchText, setBatchText] = useState('')
+
+  const currentJob = savedJobs.find((saved) => saved.id === activeJobId)
+  const steps = useMemo(() => [
+    { key: 'profile', label: 'Your profile', done: profileConfirmed },
+    { key: 'job', label: 'Target role', done: jobConfirmed },
+    { key: 'match', label: 'Fit analysis', done: Boolean(match) },
+    { key: 'draft', label: 'Tailored CV', done: Boolean(draft) },
+  ], [profileConfirmed, jobConfirmed, match, draft])
+
+  useEffect(() => {
+    if (!profileId) return
+    let active = true
+    api.getProfile(profileId).then((history) => {
+      if (!active) return
+      const current = history.versions.at(-1)
+      if (current) {
+        setProfile(current.profile)
+        setProfileConfirmed(current.confirmed)
+      }
+    }).catch(() => {
+      if (active) {
+        setProfile(null)
+        setProfileConfirmed(false)
+        setError('Could not load the saved profile. Upload the CV again or check that the API is running.')
+      }
+    })
+    return () => { active = false }
+  }, [profileId])
+
+  useEffect(() => {
+    if (!activeJobId) return
+    let active = true
+    api.getJob(activeJobId).then((history) => {
+      if (!active) return
+      const current = history.versions.at(-1)
+      if (current) {
+        setJob(current.job)
+        setJobConfirmed(current.confirmed)
+      }
+    }).catch(() => {
+      if (active) {
+        setJob(null)
+        setJobConfirmed(false)
+        setError('Could not load the saved role. Try selecting it again or check that the API is running.')
+      }
+    })
+    return () => { active = false }
+  }, [activeJobId])
+
+  useEffect(() => {
+    let active = true
+    api.getApplications().then((result) => {
+      if (active) setApplications(result.applications)
+    }).catch((caught: unknown) => {
+      if (active) setError(`Could not load applications: ${errorMessage(caught)}`)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const batchId = localStorage.getItem(BATCH_KEY)
+    if (!batchId) return
+    let active = true
+    api.getBatch(batchId).then((savedBatch) => {
+      if (active) setBatch(savedBatch)
+    }).catch((caught: unknown) => {
+      if (!active) return
+      setError(`Could not restore batch progress: ${errorMessage(caught)}`)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!batch?.batch_id || ['completed', 'failed', 'partial_failure'].includes(batch.status)) return
+    const timer = window.setInterval(() => {
+      api.getBatch(batch.batch_id).then((next) => {
+        setBatch(next)
+        if (next.status === 'completed' || next.status === 'partial_failure') {
+          const newlySaved = next.items
+            .filter((item) => item.job_id && !savedJobs.some((saved) => saved.id === item.job_id))
+          newlySaved.forEach((item) => {
+            if (!item.job_id) return
+            api.getJob(item.job_id).then((history) => {
+              const extracted = history.versions.at(-1)?.job
+              if (!extracted) return
+              const saved: SavedJob = {
+                id: item.job_id!,
+                title: extracted.title?.value ?? 'Untitled role',
+                company: extracted.company?.value ?? 'Company not listed',
+              }
+              setSavedJobs((old) => {
+                if (old.some((entry) => entry.id === saved.id)) return old
+                const updated = [saved, ...old]
+                localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
+                return updated
+              })
+            }).catch((caught: unknown) => setError(`Could not load a completed batch role: ${errorMessage(caught)}`))
+          })
+        }
+      }).catch((caught: unknown) => setError(`Could not refresh batch progress: ${errorMessage(caught)}`))
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [batch, savedJobs])
+
+  function run(action: string, operation: () => Promise<void>) {
+    setError('')
+    setNotice('')
+    setBusy(action)
+    operation().catch((caught: unknown) => setError(errorMessage(caught))).finally(() => setBusy(''))
+  }
+
+  function saveJobs(jobs: SavedJob[]) {
+    setSavedJobs(jobs)
+    localStorage.setItem(JOBS_KEY, JSON.stringify(jobs))
+  }
+
+  function selectJob(jobId: string) {
+    setActiveJobId(jobId)
+    localStorage.setItem(ACTIVE_JOB_KEY, jobId)
+    setJob(null)
+    setJobConfirmed(false)
+    setMatch(null)
+    setDraft(null)
+  }
+
+  async function uploadCv(file: File) {
+    const uploaded = await api.uploadProfile(file)
+    setProfileId(uploaded.profile_id)
+    localStorage.setItem(PROFILE_KEY, uploaded.profile_id)
+    setProfile(null)
+    setProfileConfirmed(false)
+    setMatch(null)
+    setDraft(null)
+    setNotice(`CV uploaded${uploaded.pages ? ` · ${uploaded.pages} pages` : ''}. Extract your profile when ready.`)
+  }
+
+  async function extractProfile() {
+    if (!profileId) throw new Error('Upload a CV first.')
+    const result = await api.extractProfile(profileId)
+    setProfile(result.profile)
+    setProfileConfirmed(false)
+    setNotice('Profile draft is ready. Review the fields and evidence before confirming.')
+  }
+
+  async function confirmProfile() {
+    if (!profileId || !profile) throw new Error('Extract a profile before confirming.')
+    const result = await api.confirmProfile(profileId, profile)
+    setProfile(result.profile)
+    setProfileConfirmed(true)
+    setNotice(`Profile confirmed · version ${result.version}`)
+  }
+
+  async function extractJob() {
+    const result = await api.extractJob(jobText)
+    const title = result.job.title?.value ?? 'Untitled role'
+    const company = result.job.company?.value ?? 'Company not listed'
+    const saved = { id: result.job_id, title, company }
+    saveJobs([saved, ...savedJobs.filter((entry) => entry.id !== saved.id)])
+    selectJob(saved.id)
+    setJob(result.job)
+    setJobConfirmed(false)
+    setNotice('Job details extracted. Review requirements and classifications before confirming.')
+  }
+
+  async function confirmJob() {
+    if (!activeJobId || !job) throw new Error('Extract a job description first.')
+    const result = await api.confirmJob(activeJobId, job)
+    setJob(result.job)
+    setJobConfirmed(true)
+    setSavedJobs((old) => {
+      const updated = old.map((entry) => entry.id === activeJobId ? {
+        ...entry,
+        title: result.job.title?.value ?? entry.title,
+        company: result.job.company?.value ?? entry.company,
+      } : entry)
+      localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
+      return updated
+    })
+    setMatch(null)
+    setDraft(null)
+    setNotice(`Role reviewed · version ${result.version}`)
+  }
+
+  async function calculateMatch() {
+    if (!profileId || !activeJobId) throw new Error('Add a profile and target role first.')
+    const result = await api.match(profileId, activeJobId)
+    setMatch(result)
+    setDraft(null)
+    setNotice('Fit analysis is ready.')
+  }
+
+  async function createDraft() {
+    if (!profileId || !activeJobId) throw new Error('Add a profile and target role first.')
+    const result = await api.createDraft(profileId, activeJobId)
+    setDraft(result)
+    setNotice('Tailored CV draft created. Review every claim before using it.')
+  }
+
+  async function saveDraft(document: CvDocument) {
+    if (!draft) throw new Error('Create a draft first.')
+    const result = await api.saveDraft(draft.draft_id, document)
+    setDraft(result)
+    setNotice(`Draft saved as version ${result.version}.`)
+  }
+
+  async function queueBatch() {
+    const descriptions = batchText.split(/^\s*---\s*$/m).map((text) => text.trim()).filter(Boolean)
+    if (descriptions.length < 2) throw new Error('Add at least two job descriptions, separated by a line containing --- .')
+    const result = await api.submitJobBatch(descriptions)
+    setBatch(result)
+    localStorage.setItem(BATCH_KEY, result.batch_id)
+    setBatchText('')
+    setNotice(`${result.total_items} job descriptions added to the background queue.`)
+  }
+
+  async function addApplication() {
+    if (!profileId || !activeJobId) throw new Error('Add a confirmed profile and reviewed job first.')
+    const created = await api.createApplication({
+      profile_id: profileId,
+      job_id: activeJobId,
+      status: draft ? 'tailored' : 'saved',
+      ...(draft ? { cv_draft_id: draft.draft_id, cv_version: draft.version } : {}),
+    })
+    setApplications((old) => [created, ...old])
+    setNotice('Application added to your tracker.')
+  }
+
+  async function changeApplicationStatus(id: string, status: ApplicationStatus) {
+    const updated = await api.updateApplication(id, status)
+    setApplications((old) => old.map((application) =>
+      application.application_id === id ? updated : application,
+    ))
+  }
+
+  const activeStep = match ? 'draft' : jobConfirmed ? 'match' : profileConfirmed ? 'job' : 'profile'
+  const header = {
+    overview: ['Your workspace', 'Good work starts with a clear story.'],
+    profile: ['Profile', 'Start with the experience that’s already yours.'],
+    jobs: ['Target roles', 'Find the right opportunity, then make your case.'],
+    applications: ['Applications', 'Keep every opportunity moving.'],
+  }[view]
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setView('overview') }}>
+          <span className="brand-mark"><FileCheck2 size={19} strokeWidth={2.2} /></span>
+          <span className="brand-name">CV<span>tailor</span></span>
+        </a>
+        <div className="nav-caption">WORKSPACE</div>
+        <nav className="side-nav" aria-label="Main navigation">
+          <NavButton icon={<Gauge />} label="Overview" active={view === 'overview'} onClick={() => setView('overview')} />
+          <NavButton icon={<UserRound />} label="Your profile" active={view === 'profile'} onClick={() => setView('profile')} />
+          <NavButton icon={<BriefcaseBusiness />} label="Target roles" active={view === 'jobs'} onClick={() => setView('jobs')} />
+          <NavButton icon={<ClipboardCheck />} label="Applications" active={view === 'applications'} onClick={() => setView('applications')} count={applications.length} />
+        </nav>
+        <div className="sidebar-spacer" />
+        <div className="privacy-card">
+          <span className="privacy-icon"><Sparkles size={16} /></span>
+          <p>Your story, thoughtfully tailored.</p>
+          <span>Review every AI-generated detail before you use it.</span>
+        </div>
+        <div className="sidebar-footer">
+          <span className="avatar">CV</span>
+          <span className="sidebar-user"><strong>Personal workspace</strong><small>Single-user demo</small></span>
+          <CircleHelp size={17} className="help-icon" aria-hidden="true" />
+        </div>
+      </aside>
+
+      <div className="main-column">
+        <header className="topbar">
+          <div className="mobile-brand"><span className="brand-mark"><FileCheck2 size={18} /></span> CV tailor</div>
+          <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{header[0]}</strong></div>
+          <div className="topbar-right">
+            <span className="saved-indicator"><span className="status-dot" /> Local workspace</span>
+            <a className="docs-link" href="/docs" target="_blank" rel="noreferrer">API docs <ArrowRight size={14} /></a>
+          </div>
+        </header>
+
+        <main className="page-content">
+          <div className="page-heading">
+            <div>
+              <p className="eyebrow">{view === 'overview' ? 'YOUR CAREER WORKSPACE' : 'CV TAILOR WORKSPACE'}</p>
+              <h1>{header[1]}</h1>
+              <p className="page-subtitle">
+                {view === 'overview'
+                  ? 'Build a thoughtful application, one reviewed step at a time.'
+                  : 'Your information stays yours. Review each extracted detail before confirming.'}
+              </p>
+            </div>
+            {view !== 'overview' && (
+              <button type="button" className="button button-quiet" onClick={() => setView('overview')}>
+                <ArrowLeft size={16} /> Back to overview
+              </button>
+            )}
+          </div>
+
+          <WorkflowProgress steps={steps} activeStep={activeStep} onSelect={(step) => {
+            if (step === 'profile') setView('profile')
+            else if (step === 'job') setView('jobs')
+            else if (step === 'match') setView('jobs')
+            else if (step === 'draft') setView('jobs')
+          }} />
+
+          {error && <div className="alert alert-error" role="alert"><X size={18} /><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button></div>}
+          {notice && <div className="alert alert-success" role="status"><CheckCircle2 size={18} /><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={16} /></button></div>}
+
+          {view === 'overview' && (
+            <Overview
+              profileConfirmed={profileConfirmed}
+              profileName={profile?.full_name?.value ?? ''}
+              activeJob={currentJob}
+              applications={applications}
+              steps={steps}
+              batch={batch}
+              busy={busy}
+              onOpenProfile={() => setView('profile')}
+              onOpenJobs={() => setView('jobs')}
+              onOpenApplications={() => setView('applications')}
+            />
+          )}
+
+          {view === 'profile' && (
+            <ProfilePage
+              profile={profile}
+              profileId={profileId}
+              confirmed={profileConfirmed}
+              busy={busy}
+              onChange={setProfile}
+              onUpload={(file) => run('upload', () => uploadCv(file))}
+              onExtract={() => run('extract-profile', extractProfile)}
+              onConfirm={() => run('confirm-profile', confirmProfile)}
+              onContinue={() => setView('jobs')}
+            />
+          )}
+
+          {view === 'jobs' && (
+            <JobsPage
+              jobText={jobText}
+              setJobText={setJobText}
+              savedJobs={savedJobs}
+              activeJobId={activeJobId}
+              job={job}
+              jobConfirmed={jobConfirmed}
+              profileConfirmed={profileConfirmed}
+              profileId={profileId}
+              match={match}
+              draft={draft}
+              batchText={batchText}
+              setBatchText={setBatchText}
+              batch={batch}
+              busy={busy}
+              onSelectJob={selectJob}
+              onExtractJob={() => run('extract-job', extractJob)}
+              onJobChange={setJob}
+              onConfirmJob={() => run('confirm-job', confirmJob)}
+              onMatch={() => run('match', calculateMatch)}
+              onDraft={() => run('draft', createDraft)}
+              onDraftChange={(document) => setDraft((old) => old ? { ...old, document } : old)}
+              onSaveDraft={(document) => run('save-draft', () => saveDraft(document))}
+              onQueueBatch={() => run('batch', queueBatch)}
+              onAddApplication={() => run('application', addApplication)}
+              onOpenApplications={() => setView('applications')}
+            />
+          )}
+
+          {view === 'applications' && (
+            <ApplicationsPage
+              applications={applications}
+              savedJobs={savedJobs}
+              onChangeStatus={(id, status) => run(`status-${id}`, () => changeApplicationStatus(id, status))}
+              busy={busy}
+              onRefresh={() => run('refresh-applications', async () => {
+                const result = await api.getApplications()
+                setApplications(result.applications)
+              })}
+            />
+          )}
+
+          <footer className="page-footer">
+            <span>CV tailor <span className="footer-dot">·</span> A considered application, from start to send.</span>
+            <span>AI-assisted, always human-reviewed.</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+  )
+}
+
+function NavButton({
+  icon,
+  label,
+  active,
+  onClick,
+  count,
+}: {
+  icon: React.ReactNode
+  label: string
+  active: boolean
+  onClick: () => void
+  count?: number
+}) {
+  return (
+    <button type="button" className={`nav-item${active ? ' active' : ''}`} onClick={onClick} aria-current={active ? 'page' : undefined}>
+      <span className="nav-item-icon">{icon}</span><span>{label}</span>
+      {count !== undefined && count > 0 && <span className="nav-count">{count}</span>}
+    </button>
+  )
+}
+
+function WorkflowProgress({
+  steps,
+  activeStep,
+  onSelect,
+}: {
+  steps: Array<{ key: string; label: string; done: boolean }>
+  activeStep: string
+  onSelect: (key: string) => void
+}) {
+  return (
+    <section className="workflow-progress" aria-label="Application workflow">
+      <div className="workflow-progress-top">
+        <span className="workflow-title">YOUR APPLICATION</span>
+        <span className="workflow-caption">{steps.filter((step) => step.done).length} of {steps.length} steps complete</span>
+      </div>
+      <div className="step-list">
+        {steps.map((step, index) => (
+          <button type="button" key={step.key} className={`step-item${step.key === activeStep ? ' current' : ''}${step.done ? ' done' : ''}`} onClick={() => onSelect(step.key)}>
+            <span className="step-marker">{step.done ? <Check size={14} /> : String(index + 1).padStart(2, '0')}</span>
+            <span className="step-name">{step.label}</span>
+            {index < steps.length - 1 && <span className="step-connector" />}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function Overview({
+  profileConfirmed,
+  profileName,
+  activeJob,
+  applications,
+  steps,
+  batch,
+  busy,
+  onOpenProfile,
+  onOpenJobs,
+  onOpenApplications,
+}: {
+  profileConfirmed: boolean
+  profileName: string
+  activeJob?: SavedJob
+  applications: Application[]
+  steps: Array<{ key: string; label: string; done: boolean }>
+  batch: Batch | null
+  busy: string
+  onOpenProfile: () => void
+  onOpenJobs: () => void
+  onOpenApplications: () => void
+}) {
+  const completed = steps.filter((step) => step.done).length
+  const next = steps.find((step) => !step.done)
+  return (
+    <div className="overview-layout">
+      <section className="hero-panel">
+        <div className="hero-copy">
+          <span className="hero-kicker"><Sparkles size={14} /> YOUR NEXT APPLICATION, THOUGHTFULLY PREPARED</span>
+          <h2>Make your experience<br />meet the right opportunity.</h2>
+          <p>Start with your story. We’ll help you shape it for the role—without adding anything that isn’t yours.</p>
+          <button type="button" className="button button-primary hero-button" onClick={next?.key === 'profile' ? onOpenProfile : onOpenJobs}>
+            {next ? `Continue with ${next.label.toLowerCase()}` : 'Review your application'}
+            <ArrowRight size={17} />
+          </button>
+          <span className="hero-caption"><CheckCircle2 size={14} /> Your details stay in your local workspace</span>
+        </div>
+        <div className="hero-art" aria-hidden="true">
+          <div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
+          <div className="art-sparkle sparkle-one">✳</div><div className="art-sparkle sparkle-two">✳</div>
+          <div className="art-paper">
+            <span className="paper-eyebrow">YOUR EXPERIENCE</span>
+            <span className="paper-title">{profileName || 'Your next chapter'}</span>
+            <span className="paper-line line-long" /><span className="paper-line line-mid" />
+            <span className="paper-accent-line" /><span className="paper-line line-short" />
+            <span className="paper-pill"><Check size={11} /> reviewed</span>
+          </div>
+          <div className="art-match"><span className="match-ring-small"><span>86</span></span><span><b>Strong match</b><small>Built on your real skills</small></span></div>
+        </div>
+        <div className="hero-decoration" aria-hidden="true">✦</div>
+      </section>
+
+      <div className="overview-stats">
+        <button type="button" className="stat-card" onClick={onOpenProfile}>
+          <span className="stat-icon mint"><UserRound size={18} /></span>
+          <span className="stat-content"><small>PROFILE</small><strong>{profileConfirmed ? 'Reviewed' : 'Not reviewed yet'}</strong><em>{profileName || 'Add your CV to get started'}</em></span>
+          <ArrowRight size={16} className="stat-arrow" />
+        </button>
+        <button type="button" className="stat-card" onClick={onOpenJobs}>
+          <span className="stat-icon sand"><BriefcaseBusiness size={18} /></span>
+          <span className="stat-content"><small>TARGET ROLE</small><strong>{activeJob?.title ?? 'No role selected'}</strong><em>{activeJob?.company ?? 'Add a job description'}</em></span>
+          <ArrowRight size={16} className="stat-arrow" />
+        </button>
+        <button type="button" className="stat-card" onClick={onOpenApplications}>
+          <span className="stat-icon lavender"><ClipboardCheck size={18} /></span>
+          <span className="stat-content"><small>APPLICATIONS</small><strong>{applications.length} tracked</strong><em>{applications.length ? 'Keep your progress moving' : 'Your opportunities will appear here'}</em></span>
+          <ArrowRight size={16} className="stat-arrow" />
+        </button>
+      </div>
+
+      <div className="overview-lower">
+        <section className="panel journey-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">THE JOURNEY</p><h3>Your next best step</h3></div>
+            <span className="progress-count">{completed}/{steps.length}</span>
+          </div>
+          <div className="journey-track"><span style={{ width: `${completed / steps.length * 100}%` }} /></div>
+          <div className="journey-next">
+            <span className="journey-icon"><ArrowRight size={18} /></span>
+            <div><strong>{next ? next.label : 'Everything is ready for review'}</strong><span>{next ? `Step ${steps.findIndex((step) => step === next) + 1} · A little progress goes a long way` : 'You’ve worked through the complete flow.'}</span></div>
+            <button type="button" className="button button-small button-outline" onClick={next?.key === 'profile' ? onOpenProfile : onOpenJobs}>{next ? 'Continue' : 'Open roles'} <ArrowRight size={14} /></button>
+          </div>
+        </section>
+        <section className="panel activity-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">IN THE WORKS</p><h3>Recent activity</h3></div>
+            <button type="button" className="text-button" onClick={onOpenApplications}>View all <ArrowRight size={14} /></button>
+          </div>
+          {batch ? (
+            <BatchProgress batch={batch} compact />
+          ) : applications.length ? (
+            <div className="activity-list">
+              {applications.slice(0, 3).map((application) => (
+                <div className="activity-row" key={application.application_id}>
+                  <span className="activity-symbol"><FileText size={16} /></span>
+                  <span className="activity-text"><strong>{activeJob?.id === application.job_id ? activeJob.title : 'Job application'}</strong><small>{displayLabel(application.status)} · Match {application.match_score}%</small></span>
+                  <StatusPill value={application.status} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-activity"><span className="empty-illustration"><FileText size={22} /></span><strong>No applications yet</strong><span>Your tailored roles and progress will show up here.</span></div>
+          )}
+        </section>
+      </div>
+      <span className="sr-only" aria-live="polite">{busy ? 'Working…' : ''}</span>
+    </div>
+  )
+}
+
+function ProfilePage({
+  profile,
+  profileId,
+  confirmed,
+  busy,
+  onChange,
+  onUpload,
+  onExtract,
+  onConfirm,
+  onContinue,
+}: {
+  profile: Profile | null
+  profileId: string
+  confirmed: boolean
+  busy: string
+  onChange: (profile: Profile) => void
+  onUpload: (file: File) => void
+  onExtract: () => void
+  onConfirm: () => void
+  onContinue: () => void
+}) {
+  return (
+    <div className="content-grid">
+      <section className="panel main-panel">
+        <div className="section-title-row">
+          <div className="section-icon"><UserRound size={19} /></div>
+          <div><p className="eyebrow">STEP 01 · YOUR EXPERIENCE</p><h2>Start with your profile</h2><p className="section-description">Upload a CV and we’ll organize the details for you to review.</p></div>
+        </div>
+        <div className="privacy-note"><Sparkles size={16} /><span>Your CV is sent to the configured AI provider for extraction. Review every field before confirming.</span></div>
+        <label className="upload-zone">
+          <input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            if (file) onUpload(file)
+            event.currentTarget.value = ''
+          }} disabled={Boolean(busy)} />
+          <span className="upload-icon">{busy === 'upload' ? <LoaderCircle className="spin" size={22} /> : <Upload size={22} />}</span>
+          <strong>{profileId ? 'Choose a different CV' : 'Choose a CV to upload'}</strong>
+          <span>PDF or DOCX · up to 15 MB</span>
+          <span className="upload-button">Browse files</span>
+        </label>
+        {profileId && (
+          <div className="uploaded-file">
+            <span className="file-icon"><FileCheck2 size={18} /></span>
+            <span className="uploaded-file-copy"><strong>CV uploaded</strong><small>Private to this local workspace · ID ending {profileId.slice(-6)}</small></span>
+            {profile ? <StatusPill value={confirmed ? 'confirmed' : 'needs review'} /> : (
+              <button type="button" className="button button-small button-outline" disabled={Boolean(busy)} onClick={onExtract}>
+                {busy === 'extract-profile' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+                Extract profile
+              </button>
+            )}
+          </div>
+        )}
+        {profile && (
+          <ProfileReview profile={profile} onChange={onChange} confirmed={confirmed} />
+        )}
+        {profile && !confirmed && (
+          <div className="form-actions">
+            <span className="form-hint"><CircleHelp size={15} /> Confirm only after checking each extracted detail.</span>
+            <button type="button" className="button button-primary" disabled={Boolean(busy)} onClick={onConfirm}>
+              {busy === 'confirm-profile' ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
+              Confirm profile
+            </button>
+          </div>
+        )}
+        {confirmed && (
+          <div className="confirmed-next">
+            <span><CheckCircle2 size={18} /> Your profile is confirmed and ready to match.</span>
+            <button type="button" className="button button-primary" onClick={onContinue}>Choose a role <ArrowRight size={16} /></button>
+          </div>
+        )}
+      </section>
+      <aside className="side-stack">
+        <div className="side-note-card">
+          <span className="side-note-icon"><FileCheck2 size={18} /></span>
+          <h3>Your experience stays yours.</h3>
+          <p>We use your confirmed profile as the source for every tailored CV claim. We won’t add credentials or achievements that aren’t there.</p>
+        </div>
+        <div className="side-note-card muted-card">
+          <p className="eyebrow">A QUICK NOTE</p>
+          <h3>AI can make mistakes.</h3>
+          <p>Check names, dates, skills, and evidence quotes. You’re always in control of what becomes part of your profile.</p>
+        </div>
+      </aside>
+    </div>
+  )
+}
+
+function ProfileReview({
+  profile,
+  onChange,
+  confirmed,
+}: {
+  profile: Profile
+  onChange: (profile: Profile) => void
+  confirmed: boolean
+}) {
+  function setField<K extends 'full_name' | 'location'>(key: K, value: EvidenceText | null) {
+    onChange({ ...profile, [key]: value })
+  }
+  function setRole(index: number, updated: Role) {
+    onChange({ ...profile, roles: profile.roles.map((role, roleIndex) => roleIndex === index ? updated : role) })
+  }
+  function setCollection(key: 'skills' | 'education' | 'languages', index: number, value: EvidenceText | null) {
+    const values = [...profile[key]]
+    if (value) values[index] = value
+    else values.splice(index, 1)
+    onChange({ ...profile, [key]: values })
+  }
+  const evidenceCount = profile.roles.reduce((sum, role) => sum + role.bullets.length + 2, 0) + profile.skills.length
+  return (
+    <div className="review-section">
+      <div className="review-heading">
+        <div><h3>Review extracted details</h3><span>Check the values and the supporting evidence.</span></div>
+        <span className={`review-status${confirmed ? ' is-confirmed' : ''}`}><span />{confirmed ? 'Confirmed' : 'Needs review'}</span>
+      </div>
+      <div className="review-grid">
+        <EvidenceInput label="Full name" value={profile.full_name} onChange={(value) => setField('full_name', value)} disabled={confirmed} />
+        <EvidenceInput label="Location" value={profile.location} onChange={(value) => setField('location', value)} disabled={confirmed} />
+      </div>
+      <div className="review-subsection">
+        <div className="subsection-title"><h4>Experience</h4><span>{profile.roles.length} roles</span></div>
+        {profile.roles.map((role, index) => (
+          <article className="experience-review-card" key={`role-${index}`}>
+            <div className="experience-heading"><span className="experience-number">0{index + 1}</span><strong>{role.title.value}</strong><span className="experience-company">{role.company.value}</span></div>
+            <div className="review-grid">
+              <EvidenceInput label="Role title" value={role.title} onChange={(value) => value && setRole(index, { ...role, title: value })} disabled={confirmed} />
+              <EvidenceInput label="Company" value={role.company} onChange={(value) => value && setRole(index, { ...role, company: value })} disabled={confirmed} />
+              <EvidenceInput label="Start date" value={role.start_date} onChange={(value) => setRole(index, { ...role, start_date: value })} disabled={confirmed} />
+              <EvidenceInput label="End date" value={role.end_date} onChange={(value) => setRole(index, { ...role, end_date: value })} disabled={confirmed} />
+            </div>
+            {role.bullets.length > 0 && <div className="evidence-list">{role.bullets.map((bullet, bulletIndex) => (
+              <EvidenceInput key={`role-${index}-bullet-${bulletIndex}`} label={`Achievement ${bulletIndex + 1}`} value={bullet} onChange={(value) => {
+                const bullets = [...role.bullets]
+                if (value) bullets[bulletIndex] = value
+                else bullets.splice(bulletIndex, 1)
+                setRole(index, { ...role, bullets })
+              }} disabled={confirmed} multiline />
+            ))}</div>}
+          </article>
+        ))}
+      </div>
+      <div className="review-subsection">
+        <div className="subsection-title"><h4>Skills</h4><span>{profile.skills.length} extracted</span></div>
+        <div className="chip-editor">{profile.skills.map((skill, index) => (
+          <EvidenceInput key={`skill-${index}`} label={`Skill ${index + 1}`} value={skill} onChange={(value) => setCollection('skills', index, value)} disabled={confirmed} compact />
+        ))}</div>
+      </div>
+      {(profile.education.length > 0 || profile.languages.length > 0) && (
+        <div className="review-grid">
+          {profile.education.length > 0 && <div className="review-subsection"><div className="subsection-title"><h4>Education</h4></div>{profile.education.map((item, index) => <EvidenceInput key={`education-${index}`} label={`Entry ${index + 1}`} value={item} onChange={(value) => setCollection('education', index, value)} disabled={confirmed} />)}</div>}
+          {profile.languages.length > 0 && <div className="review-subsection"><div className="subsection-title"><h4>Languages</h4></div>{profile.languages.map((item, index) => <EvidenceInput key={`language-${index}`} label={`Language ${index + 1}`} value={item} onChange={(value) => setCollection('languages', index, value)} disabled={confirmed} />)}</div>}
+        </div>
+      )}
+      <div className="evidence-footnote"><FileCheck2 size={14} /> {evidenceCount} evidence-backed details · Quotes help you verify, but do not prove a claim is true.</div>
+    </div>
+  )
+}
+
+function EvidenceInput({
+  label,
+  value,
+  onChange,
+  disabled,
+  multiline = false,
+  compact = false,
+}: {
+  label: string
+  value: EvidenceText | null
+  onChange: (value: EvidenceText | null) => void
+  disabled?: boolean
+  multiline?: boolean
+  compact?: boolean
+}) {
+  const update = (text: string) => onChange(text ? {
+    value: text,
+    evidence: value?.evidence ?? { quote: text, page: null },
+  } : null)
+  return (
+    <label className={`evidence-field${compact ? ' compact-field' : ''}`}>
+      <span className="field-label">{label}</span>
+      {multiline
+        ? <textarea value={value?.value ?? ''} disabled={disabled} rows={2} onChange={(event) => update(event.target.value)} />
+        : <input value={value?.value ?? ''} disabled={disabled} onChange={(event) => update(event.target.value)} />}
+      {value?.evidence.quote && <span className="evidence-quote"><span>Evidence</span> “{value.evidence.quote}”{value.evidence.page ? ` · p. ${value.evidence.page}` : ''}</span>}
+    </label>
+  )
+}
+
+function JobsPage({
+  jobText,
+  setJobText,
+  savedJobs,
+  activeJobId,
+  job,
+  jobConfirmed,
+  profileConfirmed,
+  profileId,
+  match,
+  draft,
+  batchText,
+  setBatchText,
+  batch,
+  busy,
+  onSelectJob,
+  onExtractJob,
+  onJobChange,
+  onConfirmJob,
+  onMatch,
+  onDraft,
+  onDraftChange,
+  onSaveDraft,
+  onQueueBatch,
+  onAddApplication,
+  onOpenApplications,
+}: {
+  jobText: string
+  setJobText: (value: string) => void
+  savedJobs: SavedJob[]
+  activeJobId: string
+  job: Job | null
+  jobConfirmed: boolean
+  profileConfirmed: boolean
+  profileId: string
+  match: MatchResult | null
+  draft: CvDraft | null
+  batchText: string
+  setBatchText: (value: string) => void
+  batch: Batch | null
+  busy: string
+  onSelectJob: (id: string) => void
+  onExtractJob: () => void
+  onJobChange: (job: Job) => void
+  onConfirmJob: () => void
+  onMatch: () => void
+  onDraft: () => void
+  onDraftChange: (document: CvDocument) => void
+  onSaveDraft: (document: CvDocument) => void
+  onQueueBatch: () => void
+  onAddApplication: () => void
+  onOpenApplications: () => void
+}) {
+  return (
+    <div className="jobs-layout">
+      <section className="panel main-panel">
+        <div className="section-title-row">
+          <div className="section-icon sand-icon"><BriefcaseBusiness size={19} /></div>
+          <div><p className="eyebrow">STEP 02 · THE OPPORTUNITY</p><h2>Find your next role</h2><p className="section-description">Paste a job description to see what the role is asking for.</p></div>
+        </div>
+        <div className="privacy-note"><Sparkles size={16} /><span>Job text is sent to your configured AI provider. Instructions inside the posting are treated as untrusted content.</span></div>
+        <div className="input-label-row"><label htmlFor="job-description" className="field-label">Job description</label><span>{jobText.length.toLocaleString()} / 40,000</span></div>
+        <textarea id="job-description" className="job-textarea" placeholder="Paste the full job description here…" value={jobText} maxLength={40000} onChange={(event) => setJobText(event.target.value)} />
+        <div className="form-actions job-submit-row">
+          <span className="form-hint">Long descriptions work best. Include responsibilities and requirements.</span>
+          <button type="button" className="button button-primary" onClick={onExtractJob} disabled={Boolean(busy) || jobText.trim().length < 20}>
+            {busy === 'extract-job' ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
+            Extract role
+          </button>
+        </div>
+
+        {savedJobs.length > 0 && (
+          <div className="saved-roles">
+            <div className="subsection-title"><h4>Saved roles</h4><span>{savedJobs.length} saved</span></div>
+            <div className="saved-role-list">
+              {savedJobs.map((saved) => (
+                <button type="button" key={saved.id} className={`saved-role${saved.id === activeJobId ? ' selected' : ''}`} onClick={() => onSelectJob(saved.id)}>
+                  <span className="saved-role-icon"><BriefcaseBusiness size={16} /></span>
+                  <span><strong>{saved.title}</strong><small>{saved.company}</small></span>
+                  {saved.id === activeJobId ? <CheckCircle2 size={17} /> : <ArrowRight size={15} />}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {job && activeJobId && (
+          <JobReview job={job} confirmed={jobConfirmed} onChange={onJobChange} onConfirm={onConfirmJob} busy={busy} />
+        )}
+
+        {jobConfirmed && (
+          <div className="match-action-panel">
+            <div><span className="section-icon"><Gauge size={18} /></span><div><strong>See how your experience lines up.</strong><span>Your confirmed profile will be compared with the reviewed requirements.</span></div></div>
+            <button type="button" className="button button-primary" disabled={Boolean(busy) || !profileConfirmed || !profileId} onClick={onMatch}>
+              {busy === 'match' ? <LoaderCircle size={16} className="spin" /> : <Gauge size={16} />} Analyze match
+            </button>
+          </div>
+        )}
+
+        {match && <MatchPanel match={match} busy={busy} onDraft={onDraft} draftExists={Boolean(draft)} />}
+
+        {draft && <CvEditor draft={draft} busy={busy} onChange={onDraftChange} onSave={onSaveDraft} onAddApplication={onAddApplication} onOpenApplications={onOpenApplications} />}
+      </section>
+
+      <aside className="side-stack">
+        <div className="side-note-card">
+          <span className="side-note-icon"><FileCheck2 size={18} /></span>
+          <p className="eyebrow">A THOUGHTFUL MATCH</p>
+          <h3>Evidence over guesswork.</h3>
+          <p>See which of your confirmed skills support each requirement, and where the gaps are. The match is a keyword heuristic—not a hiring decision.</p>
+        </div>
+        <BatchForm
+          text={batchText}
+          setText={setBatchText}
+          batch={batch}
+          busy={busy}
+          onSubmit={onQueueBatch}
+        />
+        <div className="side-note-card muted-card">
+          <p className="eyebrow">BEFORE YOU CONTINUE</p>
+          <h3>Human review matters.</h3>
+          <p>Confirm profile and role details before matching. Every generated CV claim should be checked before you send it.</p>
+        </div>
+      </aside>
+    </div>
+  )
+}
+
+function JobReview({
+  job,
+  confirmed,
+  onChange,
+  onConfirm,
+  busy,
+}: {
+  job: Job
+  confirmed: boolean
+  onChange: (job: Job) => void
+  onConfirm: () => void
+  busy: string
+}) {
+  function updateField(key: 'title' | 'company' | 'location' | 'seniority', value: JobEvidenceText | null) {
+    onChange({ ...job, [key]: value })
+  }
+  function updateRequirement(index: number, requirement: JobRequirement) {
+    onChange({ ...job, requirements: job.requirements.map((entry, entryIndex) => entryIndex === index ? requirement : entry) })
+  }
+  return (
+    <div className="review-section job-review">
+      <div className="review-heading">
+        <div><h3>Review extracted details</h3><span>Correct the role details and requirement labels.</span></div>
+        <span className={`review-status${confirmed ? ' is-confirmed' : ''}`}><span />{confirmed ? 'Reviewed' : 'Needs review'}</span>
+      </div>
+      <div className="review-grid">
+        {(['title', 'company', 'location', 'seniority'] as const).map((key) => (
+          <JobEvidenceInput key={key} label={displayLabel(key)} value={job[key]} disabled={confirmed} onChange={(value) => updateField(key, value)} />
+        ))}
+      </div>
+      <div className="review-subsection">
+        <div className="subsection-title"><h4>Requirements</h4><span>{job.requirements.length} extracted · check each label</span></div>
+        <div className="requirement-review-list">
+          {job.requirements.map((requirement, index) => (
+            <div className="requirement-review" key={`requirement-${index}`}>
+              <div><span className="requirement-number">{String(index + 1).padStart(2, '0')}</span></div>
+              <div className="requirement-copy"><strong>{requirement.description.value}</strong><small>“{requirement.description.evidence.quote}”</small></div>
+              <label className="sr-only" htmlFor={`classification-${index}`}>Requirement classification</label>
+              <select id={`classification-${index}`} value={requirement.classification} disabled={confirmed} onChange={(event) => updateRequirement(index, { ...requirement, classification: event.target.value as JobRequirement['classification'] })}>
+                <option value="must">Must-have</option><option value="nice">Nice-to-have</option><option value="unspecified">Unspecified</option>
+              </select>
+            </div>
+          ))}
+          {job.requirements.length === 0 && <p className="empty-hint">No requirements were extracted. Review the description or paste a fuller version.</p>}
+        </div>
+      </div>
+      {!confirmed && (
+        <div className="form-actions">
+          <span className="form-hint"><CircleHelp size={15} /> Only mark must-have when the posting makes it mandatory.</span>
+          <button type="button" className="button button-primary" disabled={Boolean(busy)} onClick={onConfirm}>
+            {busy === 'confirm-job' ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />} Confirm role
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function JobEvidenceInput({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: JobEvidenceText | null
+  disabled: boolean
+  onChange: (value: JobEvidenceText | null) => void
+}) {
+  return (
+    <label className="evidence-field">
+      <span className="field-label">{label}</span>
+      <input value={value?.value ?? ''} disabled={disabled} onChange={(event) => onChange(event.target.value ? {
+        value: event.target.value,
+        evidence: value?.evidence ?? { quote: event.target.value },
+      } : null)} />
+      {value?.evidence.quote && <span className="evidence-quote"><span>Evidence</span> “{value.evidence.quote}”</span>}
+    </label>
+  )
+}
+
+function MatchPanel({
+  match,
+  busy,
+  onDraft,
+  draftExists,
+}: {
+  match: MatchResult
+  busy: string
+  onDraft: () => void
+  draftExists: boolean
+}) {
+  return (
+    <section className="match-section">
+      <div className="match-section-heading"><div><p className="eyebrow">STEP 03 · YOUR FIT</p><h3>Where your story meets the role</h3></div><span className={`match-label ${match.label}`}>{displayLabel(match.label)}</span></div>
+      <div className="match-summary">
+        <div className="score-circle" style={{ '--score': `${match.score * 3.6}deg` } as React.CSSProperties}><div><strong>{match.score}</strong><span>FIT SCORE</span></div></div>
+        <div className="match-summary-copy"><h4>{match.score >= 85 ? 'A strong alignment.' : match.score >= 70 ? 'A promising direction.' : 'Some gaps to consider.'}</h4><p>A useful signal, not a hiring decision. Explore the evidence and gaps below.</p>{match.score_cap_applied && <span className="score-cap"><CircleHelp size={14} /> A missing must-have caps the score.</span>}</div>
+      </div>
+      <div className="factor-list">
+        {match.breakdown.map((factor) => (
+          <div className="factor-row" key={factor.name}>
+            <span className="factor-name">{displayLabel(factor.name)}</span>
+            <span className="factor-track"><span style={{ width: factor.scored && factor.available_points ? `${Math.min(100, factor.points / factor.available_points * 100)}%` : '0%' }} /></span>
+            <span className="factor-score">{factor.scored ? `${Math.round(factor.points)} / ${Math.round(factor.available_points)}` : 'Not scored'}</span>
+          </div>
+        ))}
+      </div>
+      <div className="requirement-results">
+        <div className="subsection-title"><h4>Requirement-by-requirement</h4><span>{match.requirement_results.filter((item) => item.matched).length} aligned</span></div>
+        {match.requirement_results.map((result, index) => (
+          <div className="result-row" key={`result-${index}`}>
+            <span className={`result-mark${result.matched ? ' matched' : ''}`}>{result.matched ? <Check size={13} /> : <X size={13} />}</span>
+            <div className="result-copy"><strong>{result.description}</strong><small>{result.supporting_evidence.length ? result.supporting_evidence.slice(0, 2).map((item) => item.value).join(' · ') : 'No supporting profile evidence found'}</small></div>
+            <span className={`classification-pill ${result.classification}`}>{displayLabel(result.classification)}</span>
+          </div>
+        ))}
+      </div>
+      {match.notes.length > 0 && <div className="match-caveat"><CircleHelp size={15} /><span>{match.notes.join(' ')}</span></div>}
+      <div className="match-action">
+        <div><Sparkles size={17} /><span><strong>Ready to make it yours?</strong><small>Drafts only use claims tied to your confirmed profile.</small></span></div>
+        <button type="button" className="button button-primary" disabled={Boolean(busy) || !['strong_fit', 'tailor'].includes(match.label)} onClick={onDraft}>
+          {busy === 'draft' ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
+          {draftExists ? 'Create a new draft' : 'Draft my CV'}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function CvEditor({
+  draft,
+  busy,
+  onChange,
+  onSave,
+  onAddApplication,
+  onOpenApplications,
+}: {
+  draft: CvDraft
+  busy: string
+  onChange: (document: CvDocument) => void
+  onSave: (document: CvDocument) => void
+  onAddApplication: () => void
+  onOpenApplications: () => void
+}) {
+  const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit')
+  const document = draft.document
+  function updateClaim(key: 'full_name' | 'location' | 'summary', value: string) {
+    const existing = document[key]
+    if (!existing && value) return
+    const nextClaim = value && existing ? { text: value, source_paths: existing.source_paths } : null
+    onChange({ ...document, [key]: key === 'full_name' ? nextClaim ?? document.full_name : nextClaim })
+  }
+  function updateSkill(index: number, text: string) {
+    const skills = [...document.skills]
+    if (!text.trim()) skills.splice(index, 1)
+    else skills[index] = { ...skills[index], text }
+    onChange({ ...document, skills })
+  }
+  function updateExperience(index: number, key: 'title' | 'company', text: string) {
+    const experience = [...document.experience]
+    experience[index] = { ...experience[index], [key]: { ...experience[index][key], text } }
+    onChange({ ...document, experience })
+  }
+  function updateBullets(index: number, text: string) {
+    const experience = [...document.experience]
+    const original = experience[index].bullets
+    experience[index] = {
+      ...experience[index],
+      bullets: text.split('\n').filter(Boolean).map((line, bulletIndex) => ({
+        text: line,
+        source_paths: original[bulletIndex]?.source_paths ?? original.at(-1)?.source_paths ?? ['roles[0].bullets[0]'],
+      })),
+    }
+    onChange({ ...document, experience })
+  }
+  const preview = activeTab === 'preview'
+  return (
+    <section className="cv-editor-section">
+      <div className="cv-editor-heading"><div><p className="eyebrow">STEP 04 · YOUR DRAFT</p><h3>Make it sound like you</h3><span>Version {draft.version} · Match {draft.match_score}%</span></div><span className="ai-review-tag"><Sparkles size={14} /> AI-assisted · review before use</span></div>
+      <div className="editor-toolbar">
+        <div className="editor-tabs" role="tablist" aria-label="CV editing view">
+          <button type="button" role="tab" aria-selected={!preview} className={!preview ? 'selected' : ''} onClick={() => setActiveTab('edit')}>Edit content</button>
+          <button type="button" role="tab" aria-selected={preview} className={preview ? 'selected' : ''} onClick={() => setActiveTab('preview')}>Preview</button>
+        </div>
+        <span className="saved-version"><CheckCircle2 size={14} /> Saved versions · {draft.version}</span>
+      </div>
+      {preview ? (
+        <CvPreview document={document} />
+      ) : (
+        <div className="cv-edit-form">
+          <div className="cv-edit-row">
+            <label className="evidence-field"><span className="field-label">Name</span><input value={document.full_name.text} onChange={(event) => updateClaim('full_name', event.target.value)} /></label>
+            <label className="evidence-field"><span className="field-label">Location</span><input value={document.location?.text ?? ''} disabled={!document.location} placeholder={!document.location ? 'No source-backed location' : undefined} onChange={(event) => updateClaim('location', event.target.value)} /></label>
+          </div>
+          <label className="evidence-field"><span className="field-label">Professional summary</span><textarea rows={3} value={document.summary?.text ?? ''} disabled={!document.summary} placeholder={!document.summary ? 'No source-backed summary in this draft' : undefined} onChange={(event) => updateClaim('summary', event.target.value)} /></label>
+          <div className="subsection-title"><h4>Skills</h4><span>Edit text without adding unsupported claims</span></div>
+          <div className="cv-skill-editor">{document.skills.map((skill, index) => <input key={`cv-skill-${index}`} aria-label={`Skill ${index + 1}`} value={skill.text} onChange={(event) => updateSkill(index, event.target.value)} />)}</div>
+          <div className="subsection-title"><h4>Experience</h4><span>{document.experience.length} roles</span></div>
+          {document.experience.map((experience, index) => (
+            <div className="cv-role-edit" key={`cv-role-${index}`}>
+              <div className="cv-edit-row">
+                <label className="evidence-field"><span className="field-label">Role title</span><input value={experience.title.text} onChange={(event) => updateExperience(index, 'title', event.target.value)} /></label>
+                <label className="evidence-field"><span className="field-label">Company</span><input value={experience.company.text} onChange={(event) => updateExperience(index, 'company', event.target.value)} /></label>
+              </div>
+              <label className="evidence-field"><span className="field-label">Achievements · one per line</span><textarea rows={Math.min(6, Math.max(2, experience.bullets.length))} value={experience.bullets.map((bullet) => bullet.text).join('\n')} onChange={(event) => updateBullets(index, event.target.value)} /></label>
+            </div>
+          ))}
+          {draft.claim_violations.length > 0 && <div className="alert alert-error">{draft.claim_violations.map((violation) => violation.message).join(' ')}</div>}
+        </div>
+      )}
+      <div className="cv-editor-footer">
+        <span className="form-hint"><FileCheck2 size={14} /> Edits are checked against your confirmed profile.</span>
+        <div className="cv-action-buttons">
+          <a className="button button-outline" href={`/cv/drafts/${draft.draft_id}/export.docx`}><ArrowDownToLine size={15} /> Word</a>
+          <a className="button button-outline" href={`/cv/drafts/${draft.draft_id}/export.pdf`}><ArrowDownToLine size={15} /> PDF</a>
+          <button type="button" className="button button-primary" disabled={Boolean(busy)} onClick={() => onSave(document)}>{busy === 'save-draft' ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />} Save version</button>
+        </div>
+      </div>
+      <div className="tracker-prompt">
+        <div><span className="tracker-icon"><ClipboardCheck size={18} /></span><span><strong>Keep this opportunity moving.</strong><small>Save this role to your application tracker with the draft attached.</small></span></div>
+        <button type="button" className="button button-small button-outline" disabled={Boolean(busy)} onClick={onAddApplication}>{busy === 'application' ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Track application</button>
+      </div>
+      <div className="draft-tail-link"><button type="button" className="text-button" onClick={onOpenApplications}>View your application tracker <ArrowRight size={14} /></button></div>
+    </section>
+  )
+}
+
+function CvPreview({ document }: { document: CvDocument }) {
+  return (
+    <article className="cv-paper-preview">
+      <header><h2>{document.full_name.text}</h2>{document.location && <span>{document.location.text}</span>}</header>
+      {document.summary && <section><h3>Profile</h3><p>{document.summary.text}</p></section>}
+      {document.skills.length > 0 && <section><h3>Core skills</h3><p>{document.skills.map((skill) => skill.text).join(' · ')}</p></section>}
+      {document.experience.map((experience, index) => (
+        <section key={`preview-role-${index}`}>
+          <h3>{experience.title.text} <span>·</span> {experience.company.text}</h3>
+          <ul>{experience.bullets.map((bullet, bulletIndex) => <li key={`preview-bullet-${bulletIndex}`}>{bullet.text}</li>)}</ul>
+        </section>
+      ))}
+      {document.education.length > 0 && <section><h3>Education</h3><ul>{document.education.map((item, index) => <li key={`edu-${index}`}>{item.text}</li>)}</ul></section>}
+      {document.languages.length > 0 && <section><h3>Languages</h3><p>{document.languages.map((item) => item.text).join(' · ')}</p></section>}
+    </article>
+  )
+}
+
+function BatchForm({
+  text,
+  setText,
+  batch,
+  busy,
+  onSubmit,
+}: {
+  text: string
+  setText: (value: string) => void
+  batch: Batch | null
+  busy: string
+  onSubmit: () => void
+}) {
+  return (
+    <div className="side-note-card batch-card">
+      <div className="batch-heading"><span className="side-note-icon"><BriefcaseBusiness size={18} /></span><span className="batch-tag">BETA</span></div>
+      <h3>Have a few roles in mind?</h3>
+      <p>Queue several job descriptions at once. Separate each one with a line containing <code>---</code>.</p>
+      <textarea className="batch-textarea" rows={5} aria-label="Multiple job descriptions, separated by ---" placeholder={'Paste job description one…\n---\nPaste job description two…'} value={text} onChange={(event) => setText(event.target.value)} />
+      <button type="button" className="button button-outline batch-submit" disabled={Boolean(busy) || !text.trim()} onClick={onSubmit}>
+        {busy === 'batch' ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />} Queue job extraction
+      </button>
+      {batch && <BatchProgress batch={batch} />}
+    </div>
+  )
+}
+
+function BatchProgress({ batch, compact = false }: { batch: Batch; compact?: boolean }) {
+  const finished = batch.completed_items + batch.failed_items
+  const percentage = batch.total_items ? finished / batch.total_items * 100 : 0
+  return (
+    <div className={`batch-progress${compact ? ' compact-batch' : ''}`}>
+      <div className="batch-progress-top"><span><span className={`batch-state-dot ${batch.status}`} />{displayLabel(batch.status)}</span><strong>{finished}/{batch.total_items}</strong></div>
+      <div className="batch-track"><span style={{ width: `${percentage}%` }} /></div>
+      {!compact && <div className="batch-items">{batch.items.map((item) => (
+        <div className="batch-item-row" key={item.item_id}>
+          <span>{item.status === 'completed' ? <CheckCircle2 size={14} /> : item.status === 'failed' ? <X size={14} /> : <LoaderCircle size={14} className={item.status === 'running' ? 'spin' : ''} />}</span>
+          <span>Job {item.position + 1}</span>
+          <strong className={`batch-item-status ${item.status}`}>{displayLabel(item.status)}</strong>
+          {item.error && <small>{item.error}</small>}
+        </div>
+      ))}</div>}
+    </div>
+  )
+}
+
+function ApplicationsPage({
+  applications,
+  savedJobs,
+  onChangeStatus,
+  onRefresh,
+  busy,
+}: {
+  applications: Application[]
+  savedJobs: SavedJob[]
+  onChangeStatus: (id: string, status: ApplicationStatus) => void
+  onRefresh: () => void
+  busy: string
+}) {
+  return (
+    <section className="panel applications-panel">
+      <div className="section-title-row">
+        <div className="section-icon lavender-icon"><ClipboardCheck size={19} /></div>
+        <div><p className="eyebrow">YOUR OPPORTUNITIES</p><h2>Applications, in one place</h2><p className="section-description">Track where things stand and keep your next step visible.</p></div>
+        <button type="button" className="button button-quiet refresh-button" disabled={Boolean(busy)} onClick={onRefresh}><RefreshCw size={15} className={busy === 'refresh-applications' ? 'spin' : ''} /> Refresh</button>
+      </div>
+      {applications.length === 0 ? (
+        <div className="application-empty"><span className="empty-illustration"><ClipboardCheck size={25} /></span><h3>Your tracker is ready when you are.</h3><p>After reviewing a match or tailoring a CV, add the role here to follow its progress.</p></div>
+      ) : (
+        <div className="application-list">
+          {applications.map((application) => {
+            const saved = savedJobs.find((entry) => entry.id === application.job_id)
+            return (
+              <article className="application-card" key={application.application_id}>
+                <span className="application-mark"><BriefcaseBusiness size={18} /></span>
+                <div className="application-info"><h3>{saved?.title ?? 'Tracked role'}</h3><span>{saved?.company ?? 'Company details saved with role'}</span><small>Match {application.match_score}% · Added {new Date(application.created_at).toLocaleDateString()}</small></div>
+                <div className="application-status-control"><label htmlFor={`application-${application.application_id}`}>Status</label><div className="select-wrap"><select id={`application-${application.application_id}`} value={application.status} disabled={busy === `status-${application.application_id}`} onChange={(event) => onChangeStatus(application.application_id, event.target.value as ApplicationStatus)}>{APPLICATION_STATUSES.map((status) => <option key={status} value={status}>{displayLabel(status)}</option>)}</select><ChevronDown size={14} /></div></div>
+                <div className="application-history">{application.status_history.slice(-3).map((entry, index) => <span key={`${entry.status}-${index}`}><i />{displayLabel(entry.status)}</span>)}</div>
+                {application.cv_draft_id && <a className="application-cv-link" href={`/cv/drafts/${application.cv_draft_id}/editor`}><FileText size={14} /> CV v{application.cv_version ?? 1}</a>}
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function StatusPill({ value }: { value: string }) {
+  const normalized = value.toLowerCase().replaceAll(' ', '-')
+  return <span className={`status-pill status-${normalized}`}><span />{displayLabel(normalized)}</span>
+}
+
+export default App

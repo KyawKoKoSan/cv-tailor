@@ -16,7 +16,17 @@ Copy `.env.example` to `.env` and set `LLM_API_KEY` before profile extraction. `
 uv run --env-file .env uvicorn app.main:app --reload
 ```
 
-The API list is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). The same list as a document is at [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc).
+For frontend development, run the API in one terminal and the Vite dashboard in another:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173); Vite proxies API requests to the backend on port 8000. The API list is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), with the same list as a document at [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc).
+
+Profile extraction, job extraction, and CV drafting send relevant CV or job content to the LLM provider configured by `LLM_BASE_URL` and `LLM_MODEL`. Use only content you are comfortable processing with that provider. Review extracted evidence and generated CV claims yourself before relying on or sending them; prompt-injection defenses reduce risk but cannot guarantee model behavior.
 
 ## Docker Compose
 
@@ -27,7 +37,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The API is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Compose mounts a
+The dashboard is available at [http://127.0.0.1:8000](http://127.0.0.1:8000), and the API docs remain at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Compose mounts a
 persistent volume shared by the API and worker for the SQLite database and uploaded files; Redis
 uses its own persistent volume. Stop the services with `docker compose down`; stored data remains
 in the volumes.

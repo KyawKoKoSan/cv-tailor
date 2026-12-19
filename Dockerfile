@@ -1,5 +1,15 @@
 FROM ghcr.io/astral-sh/uv:0.9.3 AS uv
 
+FROM node:22-alpine AS frontend
+
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 COPY --from=uv /uv /uvx /bin/
@@ -16,6 +26,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
+COPY --from=frontend /frontend/dist ./frontend/dist
 
 RUN groupadd --system --gid 10001 cvtailor \
     && useradd --uid 10001 --gid cvtailor --home-dir /app --no-create-home \
