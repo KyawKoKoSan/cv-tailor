@@ -1,0 +1,57 @@
+name: cv-tailor
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: .
+    env_file:
+      - .env
+    environment: &app-environment
+      DATABASE_URL: sqlite:////data/cv-tailor.db
+      UPLOAD_DIR: /data/uploads
+      SAQ_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - cv-tailor-data:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["python", "-m", "saq", "app.batches.worker.settings"]
+    env_file:
+      - .env
+    environment: *app-environment
+    volumes:
+      - cv-tailor-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  cv-tailor-data:
+  redis-data:
