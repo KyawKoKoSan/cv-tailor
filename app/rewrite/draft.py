@@ -27,7 +27,7 @@ from app.rewrite.schemas import (
 )
 from app.rewrite.store import save_draft
 
-PROMPT_VERSION = "draft_cv_v1"
+PROMPT_VERSION = "draft_cv_v2"
 _TOKEN_PATTERN = re.compile(r"\.net|c\+\+|c#|[a-z0-9]+")
 
 
@@ -79,6 +79,7 @@ async def draft_cv(
             "The model returned claims that could not be verified against the confirmed profile."
         )
 
+    set_claim_origins(document, profile.profile)
     draft_id = uuid.uuid4().hex
     diff = build_diff(profile.profile, document)
     created_at = save_draft(
@@ -214,6 +215,63 @@ def _profile_facts(profile: ProfileExtract) -> dict[str, str]:
     return facts
 
 
+def set_claim_origins(document: CvDocument, profile: ProfileExtract) -> None:
+    origins = _profile_fact_origins(profile)
+    for claim in _document_claims(document):
+        cited_origins = {origins[path] for path in claim.source_paths if path in origins}
+        if cited_origins == {"cv", "user_confirmed"}:
+            claim.source_origin = "mixed"
+        elif "user_confirmed" in cited_origins:
+            claim.source_origin = "user_confirmed"
+        else:
+            claim.source_origin = "cv"
+
+
+def _profile_fact_origins(profile: ProfileExtract) -> dict[str, str]:
+    origins: dict[str, str] = {}
+
+    def add(path: str, item: EvidenceText | None) -> None:
+        if item is not None:
+            origins[path] = item.evidence.source
+
+    add("full_name", profile.full_name)
+    add("location", profile.location)
+    for index, role in enumerate(profile.roles):
+        prefix = f"roles[{index}]"
+        add(f"{prefix}.title", role.title)
+        add(f"{prefix}.company", role.company)
+        add(f"{prefix}.start_date", role.start_date)
+        add(f"{prefix}.end_date", role.end_date)
+        for bullet_index, bullet in enumerate(role.bullets):
+            add(f"{prefix}.bullets[{bullet_index}]", bullet)
+    for index, item in enumerate(profile.skills):
+        add(f"skills[{index}]", item)
+    for index, item in enumerate(profile.education):
+        add(f"education[{index}]", item)
+    for index, item in enumerate(profile.languages):
+        add(f"languages[{index}]", item)
+    return origins
+
+
+def _document_claims(document: CvDocument) -> list[CvClaim]:
+    claims = [document.full_name]
+    if document.location:
+        claims.append(document.location)
+    if document.summary:
+        claims.append(document.summary)
+    claims.extend(document.skills)
+    claims.extend(document.education)
+    claims.extend(document.languages)
+    for experience in document.experience:
+        claims.extend((experience.title, experience.company))
+        if experience.start_date:
+            claims.append(experience.start_date)
+        if experience.end_date:
+            claims.append(experience.end_date)
+        claims.extend(experience.bullets)
+    return claims
+
+
 def _has_source_language(claim: str, source: str) -> bool:
     claim_tokens = set(_TOKEN_PATTERN.findall(claim.casefold()))
     source_tokens = set(_TOKEN_PATTERN.findall(source.casefold()))
@@ -255,6 +313,11 @@ def _plain_profile(profile: ProfileExtract) -> str:
         lines.append(f"{role.title.value} — {role.company.value}")
         for bullet in role.bullets:
             lines.append(f"- {bullet.value}")
+        if any(
+            item is not None and item.evidence.source == "user_confirmed"
+            for item in (role.title, role.company, role.start_date, role.end_date, *role.bullets)
+        ):
+            lines.append("Source: user-confirmed (not in uploaded CV)")
     if profile.skills:
         lines.append("Skills: " + ", ".join(item.value for item in profile.skills))
     return "\n".join(lines) + "\n"
@@ -272,6 +335,15 @@ def _plain_document(document: CvDocument) -> str:
         lines.append(f"{experience.title.text} — {experience.company.text}")
         for bullet in experience.bullets:
             lines.append(f"- {bullet.text}")
+        if any(
+            claim.source_origin != "cv"
+            for claim in (
+                experience.title,
+                experience.company,
+                *experience.bullets,
+            )
+        ):
+            lines.append("Source: includes user-confirmed profile details")
     if document.education:
         lines.append("Education: " + "; ".join(item.text for item in document.education))
     if document.languages:

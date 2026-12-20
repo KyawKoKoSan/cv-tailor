@@ -9,7 +9,7 @@ from app import llm
 from app.jobs.store import get_latest_confirmed_job
 from app.match.semantic import score_match_semantic
 from app.profile.store import get_confirmed_profile_version, get_latest_confirmed_profile
-from app.rewrite.draft import build_diff, draft_cv, validate_claims
+from app.rewrite.draft import build_diff, draft_cv, set_claim_origins, validate_claims
 from app.rewrite.export import export_docx, export_pdf
 from app.rewrite.schemas import (
     CvDocument,
@@ -134,6 +134,8 @@ async def cv_draft_editor(draft_id: str) -> Response:
     #preview h2 {{ color: #234e70; font-size: 1.05rem; border-bottom: 1px solid #d5dee5; }}
     #preview h3 {{ font-size: 1rem; margin-bottom: 4px; }}
     #preview ul {{ margin-top: 4px; }}
+    .provenance {{ display: inline-block; padding: 2px 7px; border-radius: 999px;
+      color: #46745a; background: #f0f7ef; font-size: .75rem; }}
     @media (max-width: 760px) {{
       .layout {{ grid-template-columns: 1fr; }}
       textarea {{ min-height: 40vh; }}
@@ -197,6 +199,10 @@ const render = doc => {{
     add(preview, "h2", "Experience");
     doc.experience.forEach(role => {{
       add(preview, "h3", role.title.text + " | " + role.company.text);
+      const sourceClaims = [role.title, role.company, role.start_date, role.end_date,
+        ...role.bullets].filter(Boolean);
+      if (sourceClaims.some(item => item.source_origin && item.source_origin !== "cv"))
+        add(preview, "p", "Includes user-confirmed details not in the uploaded CV", "provenance");
       const dates = [role.start_date?.text, role.end_date?.text].filter(Boolean).join(" – ");
       if (dates) add(preview, "p", dates);
       if (role.bullets.length) {{
@@ -271,6 +277,7 @@ async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
                 "claim_violations": [item.model_dump() for item in violations],
             },
         )
+    set_claim_origins(document, profile.profile)
     saved = save_edited_draft(
         draft_id,
         document,

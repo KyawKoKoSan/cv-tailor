@@ -14,6 +14,7 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     Flowable,
     KeepTogether,
@@ -44,6 +45,9 @@ def export_docx(document: CvDocument) -> bytes:
     if document.location:
         contact = word.add_paragraph(document.location.text)
         contact.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    provenance = _source_provenance(document)
+    if provenance:
+        word.core_properties.comments = f"CV Tailor source provenance: {provenance}"
 
     if document.summary:
         _docx_heading(word, "Professional Summary")
@@ -178,7 +182,15 @@ def export_pdf(document: CvDocument) -> bytes:
         title=document.full_name.text,
         author="CV Tailor",
     )
-    pdf.build(story)
+    provenance = _source_provenance(document)
+
+    def set_metadata(canvas: Canvas, _: object) -> None:
+        canvas.setTitle(document.full_name.text)
+        canvas.setAuthor("CV Tailor")
+        if provenance:
+            canvas.setSubject(f"Source provenance: {provenance}")
+
+    pdf.build(story, onFirstPage=set_metadata, onLaterPages=set_metadata)
     return output.getvalue()
 
 
@@ -200,3 +212,25 @@ def _date_range(start: str | None, end: str | None) -> str:
     if start and end:
         return f"{start} – {end}"
     return start or end or ""
+
+
+def _source_provenance(document: CvDocument) -> str:
+    claims = [document.full_name]
+    if document.location:
+        claims.append(document.location)
+    if document.summary:
+        claims.append(document.summary)
+    claims.extend(document.skills)
+    claims.extend(document.education)
+    claims.extend(document.languages)
+    for experience in document.experience:
+        claims.extend((experience.title, experience.company))
+        if experience.start_date:
+            claims.append(experience.start_date)
+        if experience.end_date:
+            claims.append(experience.end_date)
+        claims.extend(experience.bullets)
+    paths = sorted(
+        {path for claim in claims if claim.source_origin != "cv" for path in claim.source_paths}
+    )
+    return ", ".join(paths)[:1_000]

@@ -1,8 +1,11 @@
 """Schemas for tailored CV drafts and claim provenance."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+ClaimSourceOrigin = Literal["cv", "user_confirmed", "mixed"]
 
 
 class CvClaim(BaseModel):
@@ -10,6 +13,7 @@ class CvClaim(BaseModel):
 
     text: str = Field(min_length=1, max_length=1_000)
     source_paths: list[str] = Field(min_length=1, max_length=8)
+    source_origin: ClaimSourceOrigin = "cv"
 
 
 class CvExperience(BaseModel):

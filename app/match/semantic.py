@@ -129,6 +129,7 @@ def _messages(profile: ProfileExtract, job: JobExtract) -> list[ChatCompletionMe
             "value": fact.value,
             "quote": fact.quote,
             "page": fact.page,
+            "source": fact.source,
         }
         for fact in profile_evidence(profile)
     ]

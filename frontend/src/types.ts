@@ -1,6 +1,9 @@
+export type EvidenceSource = 'cv' | 'user_confirmed'
+
 export interface EvidenceQuote {
   quote: string
   page: number | null
+  source: EvidenceSource
 }
 
 export interface EvidenceText {
@@ -9,6 +12,7 @@ export interface EvidenceText {
 }
 
 export interface Role {
+  source: EvidenceSource
   title: EvidenceText
   company: EvidenceText
   start_date: EvidenceText | null
@@ -88,16 +92,25 @@ export interface MatchResult {
     matched: boolean
     match_strength: 'strong' | 'partial' | 'not_evidenced'
     explanation: string
-    supporting_evidence: Array<{ path: string; value: string; quote: string; page: number | null }>
+    supporting_evidence: ProfileEvidence[]
   }>
-  matched_evidence: Array<{ path: string; value: string; quote: string; page: number | null }>
+  matched_evidence: ProfileEvidence[]
   gaps: string[]
   notes: string[]
+}
+
+export interface ProfileEvidence {
+  path: string
+  value: string
+  quote: string
+  page: number | null
+  source: EvidenceSource
 }
 
 export interface CvClaim {
   text: string
   source_paths: string[]
+  source_origin: EvidenceSource | 'mixed'
 }
 
 export interface CvExperience {

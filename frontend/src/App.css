@@ -1308,6 +1308,48 @@
   font-weight: 700;
 }
 
+.source-origin-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 3px 7px;
+  border: 1px solid #d5e7d9;
+  border-radius: 999px;
+  color: #46745a;
+  background: #f0f7ef;
+  font-size: 8px;
+  font-weight: 650;
+}
+
+.add-experience-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 13px;
+  border: 1px dashed #b8cdbd;
+  border-radius: 9px;
+  background: #f7faf6;
+}
+
+.add-experience-form .subsection-title {
+  margin-bottom: 0;
+}
+
+.add-experience-form p {
+  margin: 0;
+  color: #718078;
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.add-experience-form .experience-form-error {
+  color: #963c2b;
+}
+
+.add-experience-form > button {
+  justify-self: start;
+}
+
 .review-subsection {
   margin-top: 18px;
 }
@@ -1342,6 +1384,7 @@
 
 .experience-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
@@ -2057,6 +2100,10 @@
   background: #fdfdfa;
 }
 
+.cv-role-edit > .source-origin-badge {
+  margin-bottom: 1px;
+}
+
 .cv-paper-preview {
   width: min(500px, 100%);
   min-height: 400px;
@@ -2100,6 +2147,10 @@
 
 .cv-paper-preview section h3 span {
   color: #9ba69d;
+}
+
+.cv-paper-preview section > .source-origin-badge {
+  margin: 0 0 6px;
 }
 
 .cv-paper-preview p,

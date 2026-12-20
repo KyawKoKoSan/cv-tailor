@@ -273,6 +273,7 @@ def _profile_facts(profile: ProfileExtract) -> list[_Fact]:
                         value=item.value,
                         quote=item.evidence.quote,
                         page=item.evidence.page,
+                        source=item.evidence.source,
                     ),
                     tokens=_keywords(item.value),
                 )

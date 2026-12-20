@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -27,6 +27,8 @@ import type {
   Batch,
   CvDocument,
   CvDraft,
+  CvExperience,
+  EvidenceSource,
   EvidenceText,
   Job,
   JobEvidenceText,
@@ -70,6 +72,29 @@ function errorMessage(error: unknown): string {
 
 function displayLabel(value: string): string {
   return value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function evidenceSourceLabel(source: EvidenceSource): string {
+  return source === 'user_confirmed' ? 'User-confirmed' : 'Uploaded CV'
+}
+
+function roleHasUserConfirmedDetails(role: Role): boolean {
+  return [role.title, role.company, role.start_date, role.end_date, ...role.bullets]
+    .some((item) => item?.evidence.source === 'user_confirmed')
+}
+
+function roleIsUserAdded(role: Role): boolean {
+  return role.source === 'user_confirmed'
+}
+
+function cvExperienceHasUserConfirmedDetails(experience: CvExperience): boolean {
+  return [
+    experience.title,
+    experience.company,
+    experience.start_date,
+    experience.end_date,
+    ...experience.bullets,
+  ].some((claim) => claim?.source_origin !== 'cv')
 }
 
 function App() {
@@ -249,6 +274,13 @@ function App() {
     setNotice(`Profile confirmed · version ${result.version}`)
   }
 
+  function changeProfile(updated: Profile) {
+    setProfile(updated)
+    setProfileConfirmed(false)
+    setMatch(null)
+    setDraft(null)
+  }
+
   async function extractJob() {
     const result = await api.extractJob(jobText)
     const title = result.job.title?.value ?? 'Untitled role'
@@ -425,7 +457,7 @@ function App() {
               profileId={profileId}
               confirmed={profileConfirmed}
               busy={busy}
-              onChange={setProfile}
+              onChange={changeProfile}
               onUpload={(file) => run('upload', () => uploadCv(file))}
               onExtract={() => run('extract-profile', extractProfile)}
               onConfirm={() => run('confirm-profile', confirmProfile)}
@@ -699,7 +731,7 @@ function ProfilePage({
           </div>
         )}
         {profile && (
-          <ProfileReview profile={profile} onChange={onChange} confirmed={confirmed} />
+          <ProfileReview profile={profile} onChange={onChange} confirmed={confirmed} busy={busy} />
         )}
         {profile && !confirmed && (
           <div className="form-actions">
@@ -737,22 +769,60 @@ function ProfileReview({
   profile,
   onChange,
   confirmed,
+  busy,
 }: {
   profile: Profile
   onChange: (profile: Profile) => void
   confirmed: boolean
+  busy: string
 }) {
+  const [newTitle, setNewTitle] = useState('')
+  const [newCompany, setNewCompany] = useState('')
+  const [newStartDate, setNewStartDate] = useState('')
+  const [newEndDate, setNewEndDate] = useState('')
+  const [newDescription, setNewDescription] = useState('')
+  const [experienceError, setExperienceError] = useState('')
+
   function setField<K extends 'full_name' | 'location'>(key: K, value: EvidenceText | null) {
     onChange({ ...profile, [key]: value })
   }
   function setRole(index: number, updated: Role) {
     onChange({ ...profile, roles: profile.roles.map((role, roleIndex) => roleIndex === index ? updated : role) })
   }
+  function removeRole(index: number) {
+    onChange({ ...profile, roles: profile.roles.filter((_, roleIndex) => roleIndex !== index) })
+  }
   function setCollection(key: 'skills' | 'education' | 'languages', index: number, value: EvidenceText | null) {
     const values = [...profile[key]]
     if (value) values[index] = value
     else values.splice(index, 1)
     onChange({ ...profile, [key]: values })
+  }
+  function addExperience(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!newTitle.trim() || !newCompany.trim() || !newDescription.trim()) {
+      setExperienceError('Enter a title, organization, and responsibility or achievement.')
+      return
+    }
+    setExperienceError('')
+    const userEvidence = (value: string): EvidenceText => ({
+      value: value.trim(),
+      evidence: { quote: value.trim(), page: null, source: 'user_confirmed' },
+    })
+    const role: Role = {
+      source: 'user_confirmed',
+      title: userEvidence(newTitle),
+      company: userEvidence(newCompany),
+      start_date: newStartDate.trim() ? userEvidence(newStartDate) : null,
+      end_date: newEndDate.trim() ? userEvidence(newEndDate) : null,
+      bullets: [userEvidence(newDescription)],
+    }
+    onChange({ ...profile, roles: [...profile.roles, role] })
+    setNewTitle('')
+    setNewCompany('')
+    setNewStartDate('')
+    setNewEndDate('')
+    setNewDescription('')
   }
   const evidenceCount = profile.roles.reduce((sum, role) => sum + role.bullets.length + 2, 0) + profile.skills.length
   return (
@@ -769,7 +839,12 @@ function ProfileReview({
         <div className="subsection-title"><h4>Experience</h4><span>{profile.roles.length} roles</span></div>
         {profile.roles.map((role, index) => (
           <article className="experience-review-card" key={`role-${index}`}>
-            <div className="experience-heading"><span className="experience-number">0{index + 1}</span><strong>{role.title.value}</strong><span className="experience-company">{role.company.value}</span></div>
+            <div className="experience-heading"><span className="experience-number">{String(index + 1).padStart(2, '0')}</span><strong>{role.title.value}</strong><span className="experience-company">{role.company.value}</span>
+              {roleIsUserAdded(role)
+                ? <span className="source-origin-badge">User-added · not in CV</span>
+                : roleHasUserConfirmedDetails(role) && <span className="source-origin-badge">Includes user-confirmed details</span>}
+              {roleIsUserAdded(role) && <button type="button" className="button button-quiet button-small remove-experience-button" aria-label={`Remove user-added experience ${index + 1}`} disabled={Boolean(busy)} onClick={() => removeRole(index)}><X size={13} /> Remove</button>}
+            </div>
             <div className="review-grid">
               <EvidenceInput label="Role title" value={role.title} onChange={(value) => value && setRole(index, { ...role, title: value })} disabled={confirmed} />
               <EvidenceInput label="Company" value={role.company} onChange={(value) => value && setRole(index, { ...role, company: value })} disabled={confirmed} />
@@ -786,6 +861,19 @@ function ProfileReview({
             ))}</div>}
           </article>
         ))}
+        <form className="add-experience-form" onSubmit={addExperience}>
+          <div className="subsection-title"><h4>Add experience not in your CV</h4><span>Clearly marked as user-confirmed</span></div>
+          <p>Enter experience you want to include even though it was not present in the uploaded CV. Confirm the profile to use it for matching and drafting.</p>
+          <div className="review-grid">
+            <label className="evidence-field"><span className="field-label">Role or experience title</span><input required maxLength={300} value={newTitle} disabled={Boolean(busy)} onChange={(event) => { setNewTitle(event.target.value); setExperienceError('') }} /></label>
+            <label className="evidence-field"><span className="field-label">Company or organization</span><input required maxLength={300} value={newCompany} disabled={Boolean(busy)} onChange={(event) => { setNewCompany(event.target.value); setExperienceError('') }} /></label>
+            <label className="evidence-field"><span className="field-label">Start date · optional</span><input maxLength={300} value={newStartDate} disabled={Boolean(busy)} onChange={(event) => setNewStartDate(event.target.value)} /></label>
+            <label className="evidence-field"><span className="field-label">End date · optional</span><input maxLength={300} value={newEndDate} disabled={Boolean(busy)} onChange={(event) => setNewEndDate(event.target.value)} /></label>
+          </div>
+          <label className="evidence-field"><span className="field-label">Responsibility or achievement</span><textarea required maxLength={300} rows={3} value={newDescription} disabled={Boolean(busy)} onChange={(event) => { setNewDescription(event.target.value); setExperienceError('') }} /></label>
+          {experienceError && <p className="experience-form-error" role="alert">{experienceError}</p>}
+          <button type="submit" className="button button-outline button-small" disabled={Boolean(busy)}><Plus size={14} /> Add user-confirmed experience</button>
+        </form>
       </div>
       <div className="review-subsection">
         <div className="subsection-title"><h4>Skills</h4><span>{profile.skills.length} extracted</span></div>
@@ -819,17 +907,26 @@ function EvidenceInput({
   multiline?: boolean
   compact?: boolean
 }) {
-  const update = (text: string) => onChange(text ? {
-    value: text,
-    evidence: value?.evidence ?? { quote: text, page: null },
-  } : null)
+  const update = (text: string) => {
+    if (!text) {
+      onChange(null)
+      return
+    }
+    const unchanged = text === value?.value
+    onChange({
+      value: text,
+      evidence: unchanged && value
+        ? value.evidence
+        : { quote: text, page: null, source: 'user_confirmed' },
+    })
+  }
   return (
     <label className={`evidence-field${compact ? ' compact-field' : ''}`}>
       <span className="field-label">{label}</span>
       {multiline
         ? <textarea value={value?.value ?? ''} disabled={disabled} rows={2} onChange={(event) => update(event.target.value)} />
         : <input value={value?.value ?? ''} disabled={disabled} onChange={(event) => update(event.target.value)} />}
-      {value?.evidence.quote && <span className="evidence-quote"><span>Evidence</span> “{value.evidence.quote}”{value.evidence.page ? ` · p. ${value.evidence.page}` : ''}</span>}
+      {value?.evidence.quote && <span className="evidence-quote"><span>{evidenceSourceLabel(value.evidence.source)}</span> “{value.evidence.quote}”{value.evidence.page ? ` · p. ${value.evidence.page}` : ''}</span>}
     </label>
   )
 }
@@ -1078,7 +1175,7 @@ function MatchPanel({
             <div className="result-copy">
               <strong>{result.description}</strong>
               <small>{result.explanation}</small>
-              {result.supporting_evidence.length > 0 && <small>{result.supporting_evidence.slice(0, 2).map((item) => `${item.path}: “${item.quote}”`).join(' · ')}</small>}
+              {result.supporting_evidence.length > 0 && <small>{result.supporting_evidence.slice(0, 2).map((item) => `${item.path} · ${evidenceSourceLabel(item.source)}: “${item.quote}”`).join(' · ')}</small>}
             </div>
             <div className="result-tags">
               <span className={`classification-pill ${result.classification}`}>{displayLabel(result.classification)}</span>
@@ -1119,7 +1216,11 @@ function CvEditor({
   function updateClaim(key: 'full_name' | 'location' | 'summary', value: string) {
     const existing = document[key]
     if (!existing && value) return
-    const nextClaim = value && existing ? { text: value, source_paths: existing.source_paths } : null
+    const nextClaim = value && existing ? {
+      text: value,
+      source_paths: existing.source_paths,
+      source_origin: existing.source_origin,
+    } : null
     onChange({ ...document, [key]: key === 'full_name' ? nextClaim ?? document.full_name : nextClaim })
   }
   function updateSkill(index: number, text: string) {
@@ -1141,6 +1242,7 @@ function CvEditor({
       bullets: text.split('\n').filter(Boolean).map((line, bulletIndex) => ({
         text: line,
         source_paths: original[bulletIndex]?.source_paths ?? original.at(-1)?.source_paths ?? ['roles[0].bullets[0]'],
+        source_origin: original[bulletIndex]?.source_origin ?? original.at(-1)?.source_origin ?? 'cv',
       })),
     }
     onChange({ ...document, experience })
@@ -1170,6 +1272,7 @@ function CvEditor({
           <div className="subsection-title"><h4>Experience</h4><span>{document.experience.length} roles</span></div>
           {document.experience.map((experience, index) => (
             <div className="cv-role-edit" key={`cv-role-${index}`}>
+              {cvExperienceHasUserConfirmedDetails(experience) && <span className="source-origin-badge">Includes user-confirmed details not in the uploaded CV</span>}
               <div className="cv-edit-row">
                 <label className="evidence-field"><span className="field-label">Role title</span><input value={experience.title.text} onChange={(event) => updateExperience(index, 'title', event.target.value)} /></label>
                 <label className="evidence-field"><span className="field-label">Company</span><input value={experience.company.text} onChange={(event) => updateExperience(index, 'company', event.target.value)} /></label>
@@ -1206,6 +1309,7 @@ function CvPreview({ document }: { document: CvDocument }) {
       {document.experience.map((experience, index) => (
         <section key={`preview-role-${index}`}>
           <h3>{experience.title.text} <span>·</span> {experience.company.text}</h3>
+          {cvExperienceHasUserConfirmedDetails(experience) && <span className="source-origin-badge">Includes user-confirmed details not in the uploaded CV</span>}
           <ul>{experience.bullets.map((bullet, bulletIndex) => <li key={`preview-bullet-${bulletIndex}`}>{bullet.text}</li>)}</ul>
         </section>
       ))}

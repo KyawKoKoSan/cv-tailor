@@ -28,7 +28,7 @@ from app.profile.schemas import (
 )
 from app.profile.store import save_draft
 
-PROMPT_VERSION = "extract_profile_v1"
+PROMPT_VERSION = "extract_profile_v2"
 _PROMPT_PATH = ("prompts", f"{PROMPT_VERSION}.txt")
 
 

@@ -1,8 +1,11 @@
 """Structured profile data returned by the extraction model."""
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+EvidenceSource = Literal["cv", "user_confirmed"]
 
 
 class EvidenceQuote(BaseModel):
@@ -10,6 +13,7 @@ class EvidenceQuote(BaseModel):
 
     quote: str = Field(min_length=1, max_length=500)
     page: int | None = Field(ge=1, le=4)
+    source: EvidenceSource = "cv"
 
 
 class EvidenceText(BaseModel):
@@ -22,11 +26,24 @@ class EvidenceText(BaseModel):
 class RoleExtract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    source: EvidenceSource = "cv"
     title: EvidenceText
     company: EvidenceText
     start_date: EvidenceText | None
     end_date: EvidenceText | None
     bullets: list[EvidenceText] = Field(max_length=12)
+
+    @model_validator(mode="after")
+    def validate_user_confirmed_source(self) -> "RoleExtract":
+        if self.source == "user_confirmed":
+            evidence = [self.title, self.company, self.start_date, self.end_date, *self.bullets]
+            if any(
+                item is not None and item.evidence.source != "user_confirmed" for item in evidence
+            ):
+                raise ValueError(
+                    "User-confirmed experience fields must use user-confirmed evidence."
+                )
+        return self
 
 
 class ProfileExtract(BaseModel):

@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.profile.schemas import EvidenceSource
+
 
 class MatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -17,6 +19,7 @@ class ProfileEvidence(BaseModel):
     value: str
     quote: str
     page: int | None = None
+    source: EvidenceSource = "cv"
 
 
 MatchStrength = Literal["strong", "partial", "not_evidenced"]
