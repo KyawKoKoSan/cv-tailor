@@ -385,6 +385,40 @@ function App() {
     setNotice(`${result.total_items} job descriptions added to the background queue.`)
   }
 
+  async function openLinkedDraft(application: Application) {
+    if (!application.cv_draft_id) return
+    const draftId = application.cv_draft_id
+    const linked = await api.getDraft(draftId)
+    const [jobHistory, matchHistoryResult] = await Promise.all([
+      api.getJob(linked.job_id),
+      api.getMatchHistory(linked.profile_id, linked.job_id),
+    ])
+    const jobVersion = jobHistory.versions.find((version) => version.version === linked.job_version)
+      ?? jobHistory.versions.at(-1)
+
+    setProfileId(linked.profile_id)
+    localStorage.setItem(PROFILE_KEY, linked.profile_id)
+    setActiveJobId(linked.job_id)
+    localStorage.setItem(ACTIVE_JOB_KEY, linked.job_id)
+    if (jobVersion) {
+      setJob(jobVersion.job)
+      setJobConfirmed(jobVersion.confirmed)
+    }
+    setMatchHistory(matchHistoryResult.matches)
+    setMatch(
+      matchHistoryResult.matches.find((item) => item.match_id === linked.match_id)
+        ?? matchHistoryResult.matches[0]
+        ?? null,
+    )
+    setDraft(linked)
+    setView('jobs')
+    setNotice(
+      application.cv_version !== null && linked.version !== application.cv_version
+        ? `This application is linked to CV version ${application.cv_version}. Opened the latest version, version ${linked.version}, so edits and downloads stay on the current draft.`
+        : `Opened CV version ${linked.version}.`,
+    )
+  }
+
   async function addApplication() {
     if (!profileId || !activeJobId) throw new Error('Add a confirmed profile and reviewed job first.')
     if (match?.stale) throw new Error('Recalculate the outdated match before tracking this opportunity.')
@@ -556,6 +590,7 @@ function App() {
                 const result = await api.getApplications()
                 setApplications(result.applications)
               })}
+              onOpenDraft={(application) => run(`open-draft-${application.application_id}`, () => openLinkedDraft(application))}
             />
           )}
 
@@ -1690,12 +1725,14 @@ function ApplicationsPage({
   savedJobs,
   onChangeStatus,
   onRefresh,
+  onOpenDraft,
   busy,
 }: {
   applications: Application[]
   savedJobs: SavedJob[]
   onChangeStatus: (id: string, status: ApplicationStatus) => void
   onRefresh: () => void
+  onOpenDraft: (application: Application) => void
   busy: string
 }) {
   return (
@@ -1717,7 +1754,7 @@ function ApplicationsPage({
                 <div className="application-info"><h3>{saved?.title ?? 'Tracked role'}</h3><span>{saved?.company ?? 'Company details saved with role'}</span><small>Match {application.match_score}% · Added {new Date(application.created_at).toLocaleDateString()}</small></div>
                 <div className="application-status-control"><label htmlFor={`application-${application.application_id}`}>Status</label><div className="select-wrap"><select id={`application-${application.application_id}`} value={application.status} disabled={busy === `status-${application.application_id}`} onChange={(event) => onChangeStatus(application.application_id, event.target.value as ApplicationStatus)}>{APPLICATION_STATUSES.map((status) => <option key={status} value={status}>{displayLabel(status)}</option>)}</select><ChevronDown size={14} /></div></div>
                 <div className="application-history">{application.status_history.slice(-3).map((entry, index) => <span key={`${entry.status}-${index}`}><i />{displayLabel(entry.status)}</span>)}</div>
-                {application.cv_draft_id && <a className="application-cv-link" href={`/cv/drafts/${application.cv_draft_id}/editor`}><FileText size={14} /> CV v{application.cv_version ?? 1}</a>}
+                {application.cv_draft_id && <button type="button" className="application-cv-link" disabled={busy === `open-draft-${application.application_id}`} onClick={() => onOpenDraft(application)}><FileText size={14} /> CV v{application.cv_version ?? 1}</button>}
               </article>
             )
           })}

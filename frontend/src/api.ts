@@ -105,6 +105,10 @@ export const api = {
     }))
   },
 
+  getDraft(draftId: string): Promise<CvDraft> {
+    return request(`/cv/drafts/${draftId}`)
+  },
+
   verifyDraft(draftId: string): Promise<CvDraft> {
     return request(`/cv/drafts/${draftId}/verify`, { method: 'POST' })
   },

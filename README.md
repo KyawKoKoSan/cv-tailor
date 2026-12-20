@@ -176,7 +176,7 @@ GET /cv/drafts/<draft_id>/export.pdf
 ```
 
 In the API docs, each download endpoint returns a file response. Exports use the same structured
-CV content and a consistent one-column layout; editing and preview are currently API/JSON-based.
+CV content and a consistent one-column layout. Edit and preview the tailored CV in the dashboard. The API also accepts edits through `PUT /cv/drafts/<draft_id>`.
 
 ## Phase 9: application tracking
 
