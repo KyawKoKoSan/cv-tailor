@@ -42,6 +42,20 @@ persistent volume shared by the API and worker for the SQLite database and uploa
 uses its own persistent volume. Stop the services with `docker compose down`; stored data remains
 in the volumes.
 
+For development with automatic code updates, use the watched Docker stack:
+
+```bash
+./scripts/dev.sh
+```
+
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite hot-reloads frontend edits, API edits
+are synced into the container and reloaded, and Python edits restart the worker. A worker restart
+can cancel an in-flight batch task, which may then be retried, so avoid editing code during active
+batch work. Changes to Python dependencies rebuild the API and worker; frontend dependency changes
+reinstall packages when the frontend container restarts. Use `./scripts/dev.sh logs` to follow output and
+`./scripts/dev.sh down` to stop containers without deleting saved data. If port 5173 is occupied,
+run `FRONTEND_PORT=5174 ./scripts/dev.sh`.
+
 `POST /profile/upload` accepts one PDF or DOCX file. The type is taken from the bytes, not the filename. A PDF must be 1 to 4 pages and unlocked. Files over 15 MB are rejected. The response is the new profile id, the page count (`null` for DOCX), and the extracted text (capped at 20,000 characters).
 
 ```bash
