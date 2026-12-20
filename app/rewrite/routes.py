@@ -15,15 +15,21 @@ from app.match.service import (
     require_current_match_record,
 )
 from app.profile.store import get_confirmed_profile_version, get_latest_confirmed_profile
-from app.rewrite.draft import build_diff, draft_cv, set_claim_origins, validate_claims
+from app.rewrite.draft import build_diff, draft_cv, set_claim_origins
 from app.rewrite.export import export_docx, export_pdf
 from app.rewrite.schemas import (
+    ClaimApprovalRequest,
     CvDocument,
     CvDraftResponse,
     CvDraftVersionsResponse,
     DraftRequest,
 )
 from app.rewrite.store import get_draft, get_draft_versions, save_edited_draft
+from app.rewrite.verification import (
+    blocked_claim_reviews,
+    validate_claim_sources,
+    verify_claims,
+)
 
 router = APIRouter(prefix="/cv", tags=["CV drafts"])
 
@@ -153,6 +159,14 @@ async def cv_draft_editor(draft_id: str) -> Response:
     #preview ul {{ margin-top: 4px; }}
     .provenance {{ display: inline-block; padding: 2px 7px; border-radius: 999px;
       color: #46745a; background: #f0f7ef; font-size: .75rem; }}
+    .claim-review {{ display: grid; grid-template-columns: auto 1fr auto;
+      align-items: start; gap: 8px; padding: 8px; border-bottom: 1px solid #e8ebe5; }}
+    .claim-review strong {{ font-size: .8rem; }}
+    .claim-review small {{ display: block; color: #65736b; margin-top: 3px; }}
+    .claim-status {{ font-size: .72rem; font-weight: 700; text-transform: uppercase; }}
+    .claim-status.supported {{ color: #26734f; }}
+    .claim-status.uncertain {{ color: #8a6518; }}
+    .claim-status.unsupported, .claim-status.contradicted {{ color: #a63d37; }}
     @media (max-width: 760px) {{
       .layout {{ grid-template-columns: 1fr; }}
       textarea {{ min-height: 40vh; }}
@@ -176,11 +190,14 @@ async def cv_draft_editor(draft_id: str) -> Response:
       <textarea id="document" spellcheck="false"></textarea>
       <div>
         <button id="save" type="button">Save as new version</button>
+        <button id="verify" type="button">Verify all claims</button>
         <button id="print" type="button">Print / Save PDF</button>
         <a href="/cv/drafts/{safe_id}/export.docx">Download Word</a>
         <a href="/cv/drafts/{safe_id}/export.pdf">Download PDF</a>
       </div>
       <p id="status" role="status"></p>
+      <h2>Claim verification</h2>
+      <div id="claim-review-list"></div>
     </section>
     <section id="preview" aria-label="CV preview"></section>
   </div>
@@ -190,6 +207,7 @@ const draftId = "{safe_id}";
 const editor = document.querySelector("#document");
 const preview = document.querySelector("#preview");
 const status = document.querySelector("#status");
+const reviewList = document.querySelector("#claim-review-list");
 const add = (parent, tag, text, className) => {{
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -234,11 +252,59 @@ const render = doc => {{
         role.bullets.forEach(item => add(bullets, "li", item.text));
       }}
     }});
+  }} else if (review.status === "uncertain" && review.user_approved) {{
+    add(row, "span", "Approved for export");
   }}
   section("Education", doc.education.map(item => item.text));
   section("Languages", doc.languages.map(item => item.text));
 }};
 const readEditor = () => JSON.parse(editor.value);
+const renderReviews = data => {{
+  reviewList.replaceChildren();
+  const reviews = data.claim_reviews || [];
+  const exportReady = reviews.every(item => item.status === "supported" ||
+    (item.status === "uncertain" && item.user_approved));
+  document.querySelectorAll('a[href$="export.docx"], a[href$="export.pdf"]').forEach(link => {{
+    link.setAttribute("aria-disabled", String(!exportReady));
+    link.style.opacity = exportReady ? "1" : ".5";
+  }});
+  reviews.forEach(review => {{
+    const row = add(reviewList, "div", undefined, "claim-review");
+    add(row, "span", review.status, "claim-status " + review.status);
+    const details = add(row, "div");
+    add(details, "strong", review.path);
+    add(details, "small", review.explanation);
+    if (review.evidence_paths.length)
+      add(details, "small", "Evidence: " + review.evidence_paths.join(", "));
+    if (review.status === "uncertain" && !review.user_approved) {{
+      const approve = add(row, "button", "Approve uncertainty");
+      approve.addEventListener("click", async () => {{
+        try {{
+          const response = await fetch("/cv/drafts/" + draftId + "/approve-uncertain", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{ claim_paths: [review.path] }})
+          }});
+          const result = await response.json();
+          if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+          applyDraft(result);
+        }} catch (error) {{ status.textContent = "Approval failed: " + error.message; }}
+      }});
+    }}
+  }});
+  if (!exportReady) status.textContent =
+    "Resolve unsupported or contradicted claims and approve " +
+    "uncertain claims before export.";
+  return exportReady;
+}};
+const applyDraft = data => {{
+  editor.value = JSON.stringify(data.document, null, 2);
+  render(data.document);
+  const exportReady = renderReviews(data);
+  status.textContent = exportReady
+    ? "Saved as version " + data.version + "."
+    : "Saved as version " + data.version + ". Resolve claim reviews before export.";
+}};
 editor.addEventListener("input", () => {{
   try {{ render(readEditor()); status.textContent = ""; }}
   catch {{ status.textContent = "The JSON is not valid yet; preview is unchanged."; }}
@@ -252,10 +318,16 @@ document.querySelector("#save").addEventListener("click", async () => {{
     }});
     const result = await response.json();
     if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
-    editor.value = JSON.stringify(result.document, null, 2);
-    render(result.document);
-    status.textContent = "Saved as version " + result.version + ".";
+    applyDraft(result);
   }} catch (error) {{ status.textContent = "Save failed: " + error.message; }}
+}});
+document.querySelector("#verify").addEventListener("click", async () => {{
+  try {{
+    const response = await fetch("/cv/drafts/" + draftId + "/verify", {{ method: "POST" }});
+    const result = await response.json();
+    if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+    applyDraft(result);
+  }} catch (error) {{ status.textContent = "Verification failed: " + error.message; }}
 }});
 document.querySelector("#print").addEventListener("click", () => window.print());
 fetch("/cv/drafts/" + draftId)
@@ -263,7 +335,11 @@ fetch("/cv/drafts/" + draftId)
     if (!response.ok) throw new Error("Could not load CV draft.");
     return response.json();
   }})
-  .then(data => {{ editor.value = JSON.stringify(data.document, null, 2); render(data.document); }})
+  .then(data => {{
+    editor.value = JSON.stringify(data.document, null, 2);
+    render(data.document);
+    renderReviews(data);
+  }})
   .catch(error => {{ status.textContent = error.message; }});
 </script>
 </body>
@@ -276,7 +352,9 @@ fetch("/cv/drafts/" + draftId)
     response_model=CvDraftResponse,
     responses={
         404: {"description": "CV draft or its confirmed profile was not found"},
-        422: {"description": "Edited CV contains unsupported claims"},
+        422: {"description": "Edited CV contains source paths not found in the confirmed profile"},
+        502: {"description": "The model provider failed to verify the claims"},
+        503: {"description": "The model provider is not configured"},
     },
 )
 async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
@@ -290,22 +368,129 @@ async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
             status_code=404,
             detail="The confirmed profile version used by this draft was not found.",
         )
-    violations = validate_claims(document, profile.profile)
+    violations = validate_claim_sources(document, profile.profile)
     if violations:
         raise HTTPException(
             status_code=422,
             detail={
-                "message": (
-                    "Edited CV contains claims that are unsupported by the confirmed profile."
-                ),
+                "message": "Edited CV contains source paths not found in the confirmed profile.",
                 "claim_violations": [item.model_dump() for item in violations],
             },
         )
     set_claim_origins(document, profile.profile)
+    try:
+        reviews = await verify_claims(document, profile.profile)
+    except llm.LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except llm.LLMOutputError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except OpenAIError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The model provider request failed. Check the provider configuration and retry.",
+        ) from exc
     saved = save_edited_draft(
         draft_id,
         document,
         build_diff(profile.profile, document),
+        claim_reviews=reviews,
+    )
+    if saved is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    return saved
+
+
+@router.post(
+    "/drafts/{draft_id}/verify",
+    response_model=CvDraftResponse,
+    responses={
+        404: {"description": "CV draft or its confirmed profile was not found"},
+        422: {"description": "CV contains unknown source paths"},
+        502: {"description": "The model provider failed to verify the claims"},
+        503: {"description": "The model provider is not configured"},
+    },
+)
+async def verify_cv_draft(draft_id: str) -> CvDraftResponse:
+    """Verify all claims in the latest saved draft in a single model request."""
+    current = get_draft(draft_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    profile = get_confirmed_profile_version(current.profile_id, current.profile_version)
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="The confirmed profile version used by this draft was not found.",
+        )
+    violations = validate_claim_sources(current.document, profile.profile)
+    if violations:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "CV contains source paths not found in the confirmed profile.",
+                "claim_violations": [item.model_dump() for item in violations],
+            },
+        )
+    try:
+        reviews = await verify_claims(current.document, profile.profile)
+    except llm.LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except llm.LLMOutputError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except OpenAIError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The model provider request failed. Check the provider configuration and retry.",
+        ) from exc
+    saved = save_edited_draft(
+        draft_id,
+        current.document,
+        current.diff,
+        claim_reviews=reviews,
+    )
+    if saved is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    return saved
+
+
+@router.post(
+    "/drafts/{draft_id}/approve-uncertain",
+    response_model=CvDraftResponse,
+    responses={
+        404: {"description": "CV draft was not found"},
+        422: {"description": "Only uncertain claims can be approved"},
+    },
+)
+async def approve_uncertain_claims(
+    draft_id: str,
+    request: ClaimApprovalRequest,
+) -> CvDraftResponse:
+    """Record the user's explicit approval for selected uncertain claims."""
+    current = get_draft(draft_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="CV draft not found.")
+    if len(set(request.claim_paths)) != len(request.claim_paths):
+        raise HTTPException(status_code=422, detail="Claim paths must not be repeated.")
+    reviews = {review.path: review for review in current.claim_reviews}
+    for path in request.claim_paths:
+        review = reviews.get(path)
+        if review is None or review.status != "uncertain":
+            raise HTTPException(
+                status_code=422,
+                detail=f"Claim {path!r} is not marked uncertain and cannot be approved.",
+            )
+    updated_reviews = [
+        review.model_copy(update={"user_approved": True})
+        if review.path in request.claim_paths
+        else review
+        for review in current.claim_reviews
+    ]
+    if updated_reviews == current.claim_reviews:
+        return current
+    saved = save_edited_draft(
+        draft_id,
+        current.document,
+        current.diff,
+        claim_reviews=updated_reviews,
     )
     if saved is None:
         raise HTTPException(status_code=404, detail="CV draft not found.")
@@ -314,13 +499,17 @@ async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
 
 @router.get(
     "/drafts/{draft_id}/export.docx",
-    responses={404: {"description": "CV draft was not found"}},
+    responses={
+        404: {"description": "CV draft was not found"},
+        409: {"description": "Claim verification or user approval is incomplete"},
+    },
 )
 async def download_cv_docx(draft_id: str) -> Response:
     """Download the latest saved CV draft as a Word document."""
     draft = get_draft(draft_id)
     if draft is None:
         raise HTTPException(status_code=404, detail="CV draft not found.")
+    _require_exportable_claims(draft)
     return Response(
         content=export_docx(draft.document),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -334,13 +523,17 @@ async def download_cv_docx(draft_id: str) -> Response:
 
 @router.get(
     "/drafts/{draft_id}/export.pdf",
-    responses={404: {"description": "CV draft was not found"}},
+    responses={
+        404: {"description": "CV draft was not found"},
+        409: {"description": "Claim verification or user approval is incomplete"},
+    },
 )
 async def download_cv_pdf(draft_id: str) -> Response:
     """Download the latest saved CV draft as a PDF."""
     draft = get_draft(draft_id)
     if draft is None:
         raise HTTPException(status_code=404, detail="CV draft not found.")
+    _require_exportable_claims(draft)
     return Response(
         content=export_pdf(draft.document),
         media_type="application/pdf",
@@ -350,3 +543,18 @@ async def download_cv_pdf(draft_id: str) -> Response:
             )
         },
     )
+
+
+def _require_exportable_claims(draft: CvDraftResponse) -> None:
+    blocked = blocked_claim_reviews(draft.claim_reviews)
+    if blocked:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    "Resolve unsupported or contradicted claims and explicitly approve "
+                    "uncertain claims before exporting this CV."
+                ),
+                "claim_reviews": [review.model_dump() for review in blocked],
+            },
+        )

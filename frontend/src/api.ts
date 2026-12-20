@@ -105,6 +105,17 @@ export const api = {
     }))
   },
 
+  verifyDraft(draftId: string): Promise<CvDraft> {
+    return request(`/cv/drafts/${draftId}/verify`, { method: 'POST' })
+  },
+
+  approveUncertainClaim(draftId: string, claimPath: string): Promise<CvDraft> {
+    return request(
+      `/cv/drafts/${draftId}/approve-uncertain`,
+      jsonBody({ claim_paths: [claimPath] }),
+    )
+  },
+
   saveDraft(draftId: string, document: CvDocument): Promise<CvDraft> {
     return request(`/cv/drafts/${draftId}`, {
       method: 'PUT',

@@ -169,6 +169,21 @@ export interface CvDocument {
   publications: CvClaim[]
 }
 
+export type ClaimVerificationStatus =
+  | 'pending'
+  | 'supported'
+  | 'uncertain'
+  | 'unsupported'
+  | 'contradicted'
+
+export interface ClaimReview {
+  path: string
+  status: ClaimVerificationStatus
+  explanation: string
+  evidence_paths: string[]
+  user_approved: boolean
+}
+
 export interface CvDraft {
   draft_id: string
   version: number
@@ -181,6 +196,7 @@ export interface CvDraft {
   match_label: string
   created_at: string
   document: CvDocument
+  claim_reviews: ClaimReview[]
   claim_violations: Array<{ path: string; message: string }>
   diff: string
 }

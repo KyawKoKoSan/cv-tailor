@@ -170,7 +170,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
     ).fetchone()
     if table is None:
         _create_usage_table(connection)
-    elif "match_scoring" not in table["sql"]:
+    elif "claim_verification" not in table["sql"]:
         _migrate_usage_table(connection)
     connection.execute(
         "CREATE INDEX IF NOT EXISTS llm_usage_created_at_idx ON llm_usage(created_at DESC)"
@@ -184,7 +184,8 @@ def _create_usage_table(connection: sqlite3.Connection) -> None:
             usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
             operation TEXT NOT NULL CHECK (
                 operation IN (
-                    'profile_extraction', 'job_extraction', 'cv_drafting', 'match_scoring'
+                    'profile_extraction', 'job_extraction', 'cv_drafting', 'match_scoring',
+                    'claim_verification'
                 )
             ),
             requested_model TEXT NOT NULL,

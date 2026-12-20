@@ -6,6 +6,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ClaimSourceOrigin = Literal["cv", "user_confirmed", "mixed"]
+ClaimVerificationStatus = Literal[
+    "pending",
+    "supported",
+    "uncertain",
+    "unsupported",
+    "contradicted",
+]
 
 
 class CvClaim(BaseModel):
@@ -60,6 +67,20 @@ class ClaimViolation(BaseModel):
     message: str
 
 
+class ClaimReview(BaseModel):
+    path: str
+    status: ClaimVerificationStatus
+    explanation: str
+    evidence_paths: list[str] = Field(default_factory=list)
+    user_approved: bool = False
+
+
+class ClaimApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claim_paths: list[str] = Field(min_length=1, max_length=80)
+
+
 class CvDraftResponse(BaseModel):
     draft_id: str
     version: int
@@ -72,6 +93,7 @@ class CvDraftResponse(BaseModel):
     match_label: str
     created_at: datetime
     document: CvDocument
+    claim_reviews: list[ClaimReview] = Field(default_factory=list[ClaimReview])
     claim_violations: list[ClaimViolation]
     diff: str
 

@@ -155,14 +155,19 @@ curl -X POST http://127.0.0.1:8000/cv/drafts \
   -d '{"profile_id":"<profile_id>","job_id":"<job_id>","match_id":"<match_id>"}'
 ```
 
-Every generated claim carries source paths back to confirmed profile fields; unsupported source
-paths and new numeric claims are rejected. The response includes the structured CV, selected match
-metadata, and a unified diff against the confirmed profile. Retrieve a saved draft with
+Every generated claim carries source paths back to confirmed profile fields. A single batched
+verification request classifies claims as supported, uncertain, unsupported, or contradicted.
+Unsupported and contradicted claims must be corrected before export; uncertain claims require
+explicit user approval. The response includes per-claim status, cited evidence, the structured CV,
+selected match metadata, and a unified diff against the confirmed profile. Retrieve a saved draft with
 `GET /cv/drafts/<draft_id>`.
 
 To edit, copy the response's `document` object, update its `text` fields in JSON, and submit the
 whole document to `PUT /cv/drafts/<draft_id>`. Keep each claim's `source_paths` tied to facts in
-the confirmed profile. Each accepted edit is saved as a new version. Review history with
+the confirmed profile. Each accepted edit is reverified in one request and saved as a new version.
+Recheck existing drafts with `POST /cv/drafts/<draft_id>/verify`. Explicitly approve an uncertain
+claim before export by posting `{"claim_paths":["summary"]}` to
+`/cv/drafts/<draft_id>/approve-uncertain`; approval is saved as a new version. Review history with
 `GET /cv/drafts/<draft_id>/versions`, or download the latest version using:
 
 ```text

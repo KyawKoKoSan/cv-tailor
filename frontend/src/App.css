@@ -2321,6 +2321,106 @@
   border-top: 1px solid #e9ece6;
 }
 
+.claim-review-panel {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #e5e9e2;
+  border-radius: 9px;
+  background: #fbfcf9;
+}
+
+.claim-review-list {
+  display: grid;
+  gap: 8px;
+}
+
+.claim-review-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid #e8ebe5;
+  border-radius: 7px;
+  background: white;
+}
+
+.claim-review-row > div {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.claim-review-row strong,
+.claim-review-row small {
+  overflow-wrap: anywhere;
+}
+
+.claim-review-row strong {
+  color: #34443b;
+  font-size: 11px;
+}
+
+.claim-review-row small {
+  color: #748078;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.claim-review-status,
+.claim-approved,
+.claim-blocked {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.claim-review-status {
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: #f0f2ed;
+  color: #68746d;
+}
+
+.claim-review-status.supported,
+.claim-approved {
+  color: #26734f;
+}
+
+.claim-review-status.supported {
+  background: #e9f5ec;
+}
+
+.claim-review-status.uncertain {
+  color: #8a6518;
+  background: #fff3d7;
+}
+
+.claim-review-status.unsupported,
+.claim-review-status.contradicted,
+.claim-blocked {
+  color: #a63d37;
+}
+
+.claim-review-status.unsupported,
+.claim-review-status.contradicted {
+  background: #fcebea;
+}
+
+.claim-review-row .button {
+  flex-shrink: 0;
+  min-height: 30px;
+  font-size: 9px;
+}
+
+.cv-action-buttons a[aria-disabled="true"] {
+  color: #8b948e;
+  background: #f0f2ed;
+  cursor: not-allowed;
+}
+
 .cv-action-buttons {
   display: flex;
   gap: 6px;

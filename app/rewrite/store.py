@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from datetime import UTC, datetime
@@ -9,10 +10,12 @@ from datetime import UTC, datetime
 from app.database import database_connection
 from app.match.schemas import MatchResponse
 from app.rewrite.schemas import (
+    ClaimReview,
     CvDocument,
     CvDraftResponse,
     CvDraftVersionsResponse,
 )
+from app.rewrite.verification import complete_claim_reviews, pending_claim_reviews
 
 _DRAFT_ID = re.compile(r"[a-f0-9]{32}\Z")
 
@@ -27,6 +30,7 @@ def save_draft(
     match: MatchResponse,
     document: CvDocument,
     diff: str,
+    claim_reviews: list[ClaimReview] | None = None,
 ) -> datetime:
     if _DRAFT_ID.fullmatch(draft_id) is None:
         raise ValueError("Invalid generated draft id.")
@@ -43,7 +47,8 @@ def save_draft(
         connection.execute(
             "INSERT INTO cv_drafts "
             "(draft_id, version, created_at, profile_id, profile_version, job_id, job_version, "
-            "match_json, document_json, diff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "match_json, document_json, claim_reviews_json, diff) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 draft_id,
                 version,
@@ -54,6 +59,7 @@ def save_draft(
                 job_version,
                 match.model_dump_json(),
                 document.model_dump_json(),
+                _reviews_json(document, claim_reviews),
                 diff,
             ),
         )
@@ -68,14 +74,14 @@ def get_draft(draft_id: str, version: int | None = None) -> CvDraftResponse | No
         if version is None:
             row = connection.execute(
                 "SELECT version, created_at, profile_id, profile_version, job_id, job_version, "
-                "match_json, document_json, diff FROM cv_drafts "
+                "match_json, document_json, claim_reviews_json, diff FROM cv_drafts "
                 "WHERE draft_id = ? ORDER BY version DESC LIMIT 1",
                 (draft_id,),
             ).fetchone()
         else:
             row = connection.execute(
                 "SELECT version, created_at, profile_id, profile_version, job_id, job_version, "
-                "match_json, document_json, diff FROM cv_drafts "
+                "match_json, document_json, claim_reviews_json, diff FROM cv_drafts "
                 "WHERE draft_id = ? AND version = ?",
                 (draft_id, version),
             ).fetchone()
@@ -91,7 +97,7 @@ def get_draft_versions(draft_id: str) -> CvDraftVersionsResponse | None:
         _initialize(connection)
         rows = connection.execute(
             "SELECT version, created_at, profile_id, profile_version, job_id, job_version, "
-            "match_json, document_json, diff FROM cv_drafts "
+            "match_json, document_json, claim_reviews_json, diff FROM cv_drafts "
             "WHERE draft_id = ? ORDER BY version",
             (draft_id,),
         ).fetchall()
@@ -109,6 +115,7 @@ def save_edited_draft(
     draft_id: str,
     document: CvDocument,
     diff: str,
+    claim_reviews: list[ClaimReview] | None = None,
 ) -> CvDraftResponse | None:
     if _DRAFT_ID.fullmatch(draft_id) is None:
         return None
@@ -127,7 +134,8 @@ def save_edited_draft(
         connection.execute(
             "INSERT INTO cv_drafts "
             "(draft_id, version, created_at, profile_id, profile_version, job_id, job_version, "
-            "match_json, document_json, diff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "match_json, document_json, claim_reviews_json, diff) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 draft_id,
                 version,
@@ -138,12 +146,13 @@ def save_edited_draft(
                 previous["job_version"],
                 previous["match_json"],
                 document.model_dump_json(),
+                _reviews_json(document, claim_reviews),
                 diff,
             ),
         )
         row = connection.execute(
             "SELECT version, created_at, profile_id, profile_version, job_id, job_version, "
-            "match_json, document_json, diff FROM cv_drafts "
+            "match_json, document_json, claim_reviews_json, diff FROM cv_drafts "
             "WHERE draft_id = ? AND version = ?",
             (draft_id, version),
         ).fetchone()
@@ -152,6 +161,10 @@ def save_edited_draft(
 
 def _to_draft_response(draft_id: str, row: sqlite3.Row) -> CvDraftResponse:
     match = MatchResponse.model_validate_json(row["match_json"])
+    document = CvDocument.model_validate_json(row["document_json"])
+    claim_reviews = [
+        ClaimReview.model_validate(item) for item in json.loads(row["claim_reviews_json"] or "[]")
+    ]
     return CvDraftResponse(
         draft_id=draft_id,
         version=row["version"],
@@ -163,7 +176,8 @@ def _to_draft_response(draft_id: str, row: sqlite3.Row) -> CvDraftResponse:
         match_score=match.score,
         match_label=match.label,
         created_at=datetime.fromisoformat(row["created_at"]),
-        document=CvDocument.model_validate_json(row["document_json"]),
+        document=document,
+        claim_reviews=complete_claim_reviews(document, claim_reviews),
         claim_violations=[],
         diff=row["diff"],
     )
@@ -182,8 +196,23 @@ def _initialize(connection: sqlite3.Connection) -> None:
             job_version INTEGER NOT NULL,
             match_json TEXT NOT NULL,
             document_json TEXT NOT NULL,
+            claim_reviews_json TEXT NOT NULL DEFAULT '[]',
             diff TEXT NOT NULL,
             PRIMARY KEY (draft_id, version)
         )
         """
+    )
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(cv_drafts)").fetchall()}
+    if "claim_reviews_json" not in columns:
+        connection.execute(
+            "ALTER TABLE cv_drafts ADD COLUMN claim_reviews_json TEXT NOT NULL DEFAULT '[]'"
+        )
+
+
+def _reviews_json(document: CvDocument, reviews: list[ClaimReview] | None) -> str:
+    if reviews is None:
+        reviews = pending_claim_reviews(document)
+    return json.dumps(
+        [review.model_dump(mode="json") for review in complete_claim_reviews(document, reviews)],
+        ensure_ascii=False,
     )

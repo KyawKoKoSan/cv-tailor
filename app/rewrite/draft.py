@@ -26,6 +26,13 @@ from app.rewrite.schemas import (
     DraftRequest,
 )
 from app.rewrite.store import save_draft
+from app.rewrite.verification import (
+    document_claim_items,
+    profile_evidence_by_path,
+    profile_facts,
+    validate_claim_sources,
+    verify_claims,
+)
 
 PROMPT_VERSION = "draft_cv_v3"
 _TOKEN_PATTERN = re.compile(r"\.net|c\+\+|c#|[a-z0-9]+")
@@ -50,7 +57,7 @@ async def draft_cv(
                 operation="cv_drafting",
             )
             _set_contact_claims(document, profile.profile)
-            violations = validate_claims(document, profile.profile)
+            violations = validate_claim_sources(document, profile.profile)
             if not violations:
                 break
         except ValidationError as exc:
@@ -76,6 +83,7 @@ async def draft_cv(
         )
 
     set_claim_origins(document, profile.profile)
+    claim_reviews = await verify_claims(document, profile.profile)
     draft_id = uuid.uuid4().hex
     diff = build_diff(profile.profile, document)
     created_at = save_draft(
@@ -87,6 +95,7 @@ async def draft_cv(
         match=match,
         document=document,
         diff=diff,
+        claim_reviews=claim_reviews,
     )
     return CvDraftResponse(
         draft_id=draft_id,
@@ -100,6 +109,7 @@ async def draft_cv(
         match_label=match.label,
         created_at=created_at,
         document=document,
+        claim_reviews=claim_reviews,
         claim_violations=[],
         diff=diff,
     )
@@ -107,7 +117,7 @@ async def draft_cv(
 
 def validate_claims(document: CvDocument, profile: ProfileExtract) -> list[ClaimViolation]:
     """Ensure every claim cites a real profile path and does not add new numeric facts."""
-    facts = _profile_facts(profile)
+    facts = profile_facts(profile)
     violations: list[ClaimViolation] = []
 
     def check(path: str, claim: CvClaim | None) -> None:
@@ -144,36 +154,8 @@ def validate_claims(document: CvDocument, profile: ProfileExtract) -> list[Claim
                 )
             )
 
-    check("full_name", document.full_name)
-    check("location", document.location)
-    check("summary", document.summary)
-    check("email", document.email)
-    check("phone", document.phone)
-    check("linkedin_url", document.linkedin_url)
-    check("github_url", document.github_url)
-    check("portfolio_url", document.portfolio_url)
-    for index, item in enumerate(document.skills):
-        check(f"skills[{index}]", item)
-    for index, experience in enumerate(document.experience):
-        prefix = f"experience[{index}]"
-        check(f"{prefix}.title", experience.title)
-        check(f"{prefix}.company", experience.company)
-        check(f"{prefix}.start_date", experience.start_date)
-        check(f"{prefix}.end_date", experience.end_date)
-        for bullet_index, bullet in enumerate(experience.bullets):
-            check(f"{prefix}.bullets[{bullet_index}]", bullet)
-    for index, item in enumerate(document.education):
-        check(f"education[{index}]", item)
-    for index, item in enumerate(document.languages):
-        check(f"languages[{index}]", item)
-    for index, item in enumerate(document.projects):
-        check(f"projects[{index}]", item)
-    for index, item in enumerate(document.certifications):
-        check(f"certifications[{index}]", item)
-    for index, item in enumerate(document.awards):
-        check(f"awards[{index}]", item)
-    for index, item in enumerate(document.publications):
-        check(f"publications[{index}]", item)
+    for path, claim in document_claim_items(document):
+        check(path, claim)
     return violations
 
 
@@ -208,45 +190,6 @@ def _messages(
     return [system_message, user_message]
 
 
-def _profile_facts(profile: ProfileExtract) -> dict[str, str]:
-    facts: dict[str, str] = {}
-
-    def add(path: str, item: EvidenceText | None) -> None:
-        if item is not None:
-            facts[path] = item.value
-
-    add("full_name", profile.full_name)
-    add("location", profile.location)
-    add("email", profile.email)
-    add("phone", profile.phone)
-    add("linkedin_url", profile.linkedin_url)
-    add("github_url", profile.github_url)
-    add("portfolio_url", profile.portfolio_url)
-    for index, role in enumerate(profile.roles):
-        prefix = f"roles[{index}]"
-        add(f"{prefix}.title", role.title)
-        add(f"{prefix}.company", role.company)
-        add(f"{prefix}.start_date", role.start_date)
-        add(f"{prefix}.end_date", role.end_date)
-        for bullet_index, bullet in enumerate(role.bullets):
-            add(f"{prefix}.bullets[{bullet_index}]", bullet)
-    for index, item in enumerate(profile.skills):
-        add(f"skills[{index}]", item)
-    for index, item in enumerate(profile.education):
-        add(f"education[{index}]", item)
-    for index, item in enumerate(profile.languages):
-        add(f"languages[{index}]", item)
-    for index, item in enumerate(profile.projects):
-        add(f"projects[{index}]", item)
-    for index, item in enumerate(profile.certifications):
-        add(f"certifications[{index}]", item)
-    for index, item in enumerate(profile.awards):
-        add(f"awards[{index}]", item)
-    for index, item in enumerate(profile.publications):
-        add(f"publications[{index}]", item)
-    return facts
-
-
 def _set_contact_claims(document: CvDocument, profile: ProfileExtract) -> None:
     document.email = _contact_claim(profile.email, "email")
     document.phone = _contact_claim(profile.phone, "phone")
@@ -263,7 +206,7 @@ def _contact_claim(item: EvidenceText | None, path: str) -> CvClaim | None:
 
 def set_claim_origins(document: CvDocument, profile: ProfileExtract) -> None:
     origins = _profile_fact_origins(profile)
-    for claim in _document_claims(document):
+    for _, claim in document_claim_items(document):
         cited_origins = {origins[path] for path in claim.source_paths if path in origins}
         if cited_origins == {"cv", "user_confirmed"}:
             claim.source_origin = "mixed"
@@ -274,74 +217,7 @@ def set_claim_origins(document: CvDocument, profile: ProfileExtract) -> None:
 
 
 def _profile_fact_origins(profile: ProfileExtract) -> dict[str, str]:
-    origins: dict[str, str] = {}
-
-    def add(path: str, item: EvidenceText | None) -> None:
-        if item is not None:
-            origins[path] = item.evidence.source
-
-    add("full_name", profile.full_name)
-    add("location", profile.location)
-    add("email", profile.email)
-    add("phone", profile.phone)
-    add("linkedin_url", profile.linkedin_url)
-    add("github_url", profile.github_url)
-    add("portfolio_url", profile.portfolio_url)
-    for index, role in enumerate(profile.roles):
-        prefix = f"roles[{index}]"
-        add(f"{prefix}.title", role.title)
-        add(f"{prefix}.company", role.company)
-        add(f"{prefix}.start_date", role.start_date)
-        add(f"{prefix}.end_date", role.end_date)
-        for bullet_index, bullet in enumerate(role.bullets):
-            add(f"{prefix}.bullets[{bullet_index}]", bullet)
-    for index, item in enumerate(profile.skills):
-        add(f"skills[{index}]", item)
-    for index, item in enumerate(profile.education):
-        add(f"education[{index}]", item)
-    for index, item in enumerate(profile.languages):
-        add(f"languages[{index}]", item)
-    for index, item in enumerate(profile.projects):
-        add(f"projects[{index}]", item)
-    for index, item in enumerate(profile.certifications):
-        add(f"certifications[{index}]", item)
-    for index, item in enumerate(profile.awards):
-        add(f"awards[{index}]", item)
-    for index, item in enumerate(profile.publications):
-        add(f"publications[{index}]", item)
-    return origins
-
-
-def _document_claims(document: CvDocument) -> list[CvClaim]:
-    claims = [document.full_name]
-    claims.extend(
-        claim
-        for claim in (
-            document.location,
-            document.summary,
-            document.email,
-            document.phone,
-            document.linkedin_url,
-            document.github_url,
-            document.portfolio_url,
-        )
-        if claim is not None
-    )
-    claims.extend(document.skills)
-    claims.extend(document.education)
-    claims.extend(document.languages)
-    claims.extend(document.projects)
-    claims.extend(document.certifications)
-    claims.extend(document.awards)
-    claims.extend(document.publications)
-    for experience in document.experience:
-        claims.extend((experience.title, experience.company))
-        if experience.start_date:
-            claims.append(experience.start_date)
-        if experience.end_date:
-            claims.append(experience.end_date)
-        claims.extend(experience.bullets)
-    return claims
+    return {path: item.evidence.source for path, item in profile_evidence_by_path(profile).items()}
 
 
 def _has_source_language(claim: str, source: str) -> bool:

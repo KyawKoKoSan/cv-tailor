@@ -361,6 +361,20 @@ function App() {
     setNotice(`Draft saved as version ${result.version}.`)
   }
 
+  async function verifyDraft() {
+    if (!draft) throw new Error('Create a draft first.')
+    const result = await api.verifyDraft(draft.draft_id)
+    setDraft(result)
+    setNotice(`Claims verified as version ${result.version}. Review every uncertain result.`)
+  }
+
+  async function approveUncertainClaim(path: string) {
+    if (!draft) throw new Error('Create a draft first.')
+    const result = await api.approveUncertainClaim(draft.draft_id, path)
+    setDraft(result)
+    setNotice(`Uncertain claim approved as version ${result.version}.`)
+  }
+
   async function queueBatch() {
     const descriptions = batchText.split(/^\s*---\s*$/m).map((text) => text.trim()).filter(Boolean)
     if (descriptions.length < 2) throw new Error('Add at least two job descriptions, separated by a line containing --- .')
@@ -524,6 +538,8 @@ function App() {
               onDraft={() => run('draft', createDraft)}
               onDraftChange={(document) => setDraft((old) => old ? { ...old, document } : old)}
               onSaveDraft={(document) => run('save-draft', () => saveDraft(document))}
+              onVerifyDraft={() => run('verify-claims', verifyDraft)}
+              onApproveClaim={(path) => run(`approve-claim-${path}`, () => approveUncertainClaim(path))}
               onQueueBatch={() => run('batch', queueBatch)}
               onAddApplication={() => run('application', addApplication)}
               onOpenApplications={() => setView('applications')}
@@ -1098,6 +1114,8 @@ function JobsPage({
   onDraft,
   onDraftChange,
   onSaveDraft,
+  onVerifyDraft,
+  onApproveClaim,
   onQueueBatch,
   onAddApplication,
   onOpenApplications,
@@ -1126,6 +1144,8 @@ function JobsPage({
   onDraft: () => void
   onDraftChange: (document: CvDocument) => void
   onSaveDraft: (document: CvDocument) => void
+  onVerifyDraft: () => void
+  onApproveClaim: (path: string) => void
   onQueueBatch: () => void
   onAddApplication: () => void
   onOpenApplications: () => void
@@ -1188,7 +1208,7 @@ function JobsPage({
           />
         )}
 
-        {draft && <CvEditor draft={draft} busy={busy} onChange={onDraftChange} onSave={onSaveDraft} onAddApplication={onAddApplication} onOpenApplications={onOpenApplications} />}
+        {draft && <CvEditor draft={draft} busy={busy} onChange={onDraftChange} onSave={onSaveDraft} onVerify={onVerifyDraft} onApproveClaim={onApproveClaim} onAddApplication={onAddApplication} onOpenApplications={onOpenApplications} />}
       </section>
 
       <aside className="side-stack">
@@ -1422,6 +1442,8 @@ function CvEditor({
   busy,
   onChange,
   onSave,
+  onVerify,
+  onApproveClaim,
   onAddApplication,
   onOpenApplications,
 }: {
@@ -1429,11 +1451,18 @@ function CvEditor({
   busy: string
   onChange: (document: CvDocument) => void
   onSave: (document: CvDocument) => void
+  onVerify: () => void
+  onApproveClaim: (path: string) => void
   onAddApplication: () => void
   onOpenApplications: () => void
 }) {
   const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit')
   const document = draft.document
+  const exportReady = draft.claim_reviews.every((review) =>
+    review.status === 'supported' ||
+    (review.status === 'uncertain' && review.user_approved),
+  )
+  const hasPendingReviews = draft.claim_reviews.some((review) => review.status === 'pending')
   function updateClaim(key: 'full_name' | 'location' | 'summary' | 'email' | 'phone' | 'linkedin_url' | 'github_url' | 'portfolio_url', value: string) {
     const existing = document[key]
     if (!existing && value) return
@@ -1529,11 +1558,41 @@ function CvEditor({
           {draft.claim_violations.length > 0 && <div className="alert alert-error">{draft.claim_violations.map((violation) => violation.message).join(' ')}</div>}
         </div>
       )}
+      <section className="claim-review-panel" aria-label="Claim verification">
+        <div className="subsection-title">
+          <h4>Claim verification</h4>
+          <span>{exportReady ? 'Ready to export' : 'Review required before export'}</span>
+        </div>
+        {hasPendingReviews && (
+          <button type="button" className="button button-outline" disabled={Boolean(busy)} onClick={onVerify}>
+            {busy === 'verify-claims' ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+            Verify all claims
+          </button>
+        )}
+        <div className="claim-review-list">
+          {draft.claim_reviews.map((review) => (
+            <div className={`claim-review-row ${review.status}`} key={review.path}>
+              <span className={`claim-review-status ${review.status}`}>{displayLabel(review.status)}</span>
+              <div>
+                <strong>{review.path}</strong>
+                <small>{review.explanation}</small>
+                {review.evidence_paths.length > 0 && <small>Evidence: {review.evidence_paths.join(', ')}</small>}
+              </div>
+              {review.status === 'uncertain' && (
+                review.user_approved
+                  ? <span className="claim-approved">Approved for export</span>
+                  : <button type="button" className="button button-small button-outline" disabled={Boolean(busy)} onClick={() => onApproveClaim(review.path)}>Approve uncertainty</button>
+              )}
+              {['unsupported', 'contradicted'].includes(review.status) && <span className="claim-blocked">Edit and save to recheck</span>}
+            </div>
+          ))}
+        </div>
+      </section>
       <div className="cv-editor-footer">
         <span className="form-hint"><FileCheck2 size={14} /> Edits are checked against your confirmed profile.</span>
         <div className="cv-action-buttons">
-          <a className="button button-outline" href={`/cv/drafts/${draft.draft_id}/export.docx`}><ArrowDownToLine size={15} /> Word</a>
-          <a className="button button-outline" href={`/cv/drafts/${draft.draft_id}/export.pdf`}><ArrowDownToLine size={15} /> PDF</a>
+          <a className="button button-outline" href={exportReady ? `/cv/drafts/${draft.draft_id}/export.docx` : undefined} aria-disabled={!exportReady} onClick={(event) => { if (!exportReady) event.preventDefault() }}><ArrowDownToLine size={15} /> Word</a>
+          <a className="button button-outline" href={exportReady ? `/cv/drafts/${draft.draft_id}/export.pdf` : undefined} aria-disabled={!exportReady} onClick={(event) => { if (!exportReady) event.preventDefault() }}><ArrowDownToLine size={15} /> PDF</a>
           <button type="button" className="button button-primary" disabled={Boolean(busy)} onClick={() => onSave(document)}>{busy === 'save-draft' ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />} Save version</button>
         </div>
       </div>
