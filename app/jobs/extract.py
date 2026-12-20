@@ -23,7 +23,7 @@ from app.jobs.schemas import (
 )
 from app.jobs.store import save_job_version
 
-PROMPT_VERSION = "extract_job_v1"
+PROMPT_VERSION = "extract_job_v2"
 
 
 async def extract_job(submission: JobSubmission) -> JobExtractionResponse:

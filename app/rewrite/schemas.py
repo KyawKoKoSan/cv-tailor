@@ -52,6 +52,7 @@ class DraftRequest(BaseModel):
 
     profile_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     job_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    match_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class ClaimViolation(BaseModel):
@@ -66,6 +67,7 @@ class CvDraftResponse(BaseModel):
     profile_version: int
     job_id: str
     job_version: int
+    match_id: str | None = None
     match_score: int
     match_label: str
     created_at: datetime

@@ -38,12 +38,7 @@ async def draft_cv(
     job_version: int,
     match: MatchResponse,
 ) -> CvDraftResponse:
-    """Generate a claim-linked CV only for an eligible match."""
-    if match.label not in {"strong_fit", "tailor"}:
-        raise llm.LLMOutputError(
-            "Tailored CV drafts are available only for strong_fit or tailor matches."
-        )
-
+    """Generate a claim-linked CV from the selected, evidence-backed match."""
     messages = _messages(profile.profile, job, match)
     document: CvDocument | None = None
     violations: list[ClaimViolation] = []
@@ -100,6 +95,7 @@ async def draft_cv(
         profile_version=profile.version,
         job_id=request.job_id,
         job_version=job_version,
+        match_id=match.match_id,
         match_score=match.score,
         match_label=match.label,
         created_at=created_at,

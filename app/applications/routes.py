@@ -18,7 +18,13 @@ from app.applications.store import (
     update_application,
 )
 from app.jobs.store import get_latest_confirmed_job
-from app.match.semantic import score_match_semantic
+from app.match.service import (
+    MatchRecordMismatch,
+    MatchRecordNotFound,
+    StaleMatchRecord,
+    evaluate_and_save_match,
+    require_current_match_record,
+)
 from app.profile.store import get_latest_confirmed_profile
 from app.rewrite.store import get_draft
 
@@ -35,14 +41,29 @@ async def create_tracked_application(request: ApplicationCreate) -> ApplicationR
     if job is None:
         raise HTTPException(status_code=404, detail="No reviewed job version was found.")
     try:
-        match = await score_match_semantic(
-            profile_id=request.profile_id,
-            profile_version=profile.version,
-            profile=profile.profile,
-            job_id=request.job_id,
-            job_version=job.version,
-            job=job.job,
-        )
+        if request.match_id is not None:
+            match = require_current_match_record(
+                request.match_id,
+                profile_id=request.profile_id,
+                profile_version=profile.version,
+                job_id=request.job_id,
+                job_version=job.version,
+            )
+        else:
+            match = await evaluate_and_save_match(
+                profile_id=request.profile_id,
+                profile_version=profile.version,
+                profile=profile.profile,
+                job_id=request.job_id,
+                job_version=job.version,
+                job=job.job,
+            )
+    except MatchRecordNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MatchRecordMismatch as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StaleMatchRecord as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except llm.LLMConfigurationError as exc:

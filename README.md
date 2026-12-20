@@ -108,8 +108,9 @@ This form accepts quotes, commas, and newlines without JSON escaping. The origin
 `POST /jobs/extract` JSON endpoint remains available for API clients.
 
 The response includes the extracted title, company, location, seniority, and requirements.
-Requirements are classified as `must`, `nice`, or `unspecified`; every extracted value includes
-a supporting quote, and `evidence_checks` reports whether that quote appears in the supplied text.
+Requirements are classified as `must`, `nice`, or `unspecified`, and typed as either `role_fit` or
+`eligibility`; review both labels before confirming. Every extracted value includes a supporting
+quote, and `evidence_checks` reports whether that quote appears in the supplied text.
 Retrieve job versions with `GET /jobs/<job_id>`. Correct fields or classifications in the returned
 `job` object and send it to `PUT /jobs/<job_id>/confirm`; this creates a reviewed version without
 overwriting the extraction draft.
@@ -134,6 +135,16 @@ otherwise location is scored only when both sides provide comparable locations. 
 includes the per-requirement assessment, cited profile evidence, gaps, and factor explanations.
 Scores are estimates, not hiring decisions; verify the evidence yourself.
 
+Each analysis is saved as an immutable match record tied to exact profile and job versions.
+Retrieve records for a pair with `GET /matches?profile_id=<profile_id>&job_id=<job_id>`, or one
+record with `GET /matches/<match_id>`. A record is reported as outdated when either input has a newer
+confirmed version; recalculate to create a fresh record. Role-fit score, evidence coverage, and hard
+eligibility are shown separately. Eligibility constraints are explicitly classified during job
+review; missing evidence is `unknown`, and a constraint is `not_met` only when profile evidence
+directly contradicts it. Low scores and eligibility warnings do not block drafting or tracking.
+Pass the selected `match_id` to CV drafting or application creation to keep those actions tied to
+that exact, current evaluation.
+
 ## Phase 7: tailored CV draft
 
 Generate a tailored CV only from confirmed profile and reviewed job versions:
@@ -141,13 +152,13 @@ Generate a tailored CV only from confirmed profile and reviewed job versions:
 ```bash
 curl -X POST http://127.0.0.1:8000/cv/drafts \
   -H "Content-Type: application/json" \
-  -d '{"profile_id":"<profile_id>","job_id":"<job_id>"}'
+  -d '{"profile_id":"<profile_id>","job_id":"<job_id>","match_id":"<match_id>"}'
 ```
 
-Drafts are available only for `strong_fit` or `tailor` matches. Every generated claim carries
-source paths back to confirmed profile fields; unsupported source paths and new numeric claims are
-rejected. The response includes the structured CV, match metadata, and a unified diff against the
-confirmed profile. Retrieve a saved draft with `GET /cv/drafts/<draft_id>`.
+Every generated claim carries source paths back to confirmed profile fields; unsupported source
+paths and new numeric claims are rejected. The response includes the structured CV, selected match
+metadata, and a unified diff against the confirmed profile. Retrieve a saved draft with
+`GET /cv/drafts/<draft_id>`.
 
 To edit, copy the response's `document` object, update its `text` fields in JSON, and submit the
 whole document to `PUT /cv/drafts/<draft_id>`. Keep each claim's `source_paths` tied to facts in

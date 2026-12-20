@@ -7,7 +7,13 @@ from openai import OpenAIError
 
 from app import llm
 from app.jobs.store import get_latest_confirmed_job
-from app.match.semantic import score_match_semantic
+from app.match.service import (
+    MatchRecordMismatch,
+    MatchRecordNotFound,
+    StaleMatchRecord,
+    evaluate_and_save_match,
+    require_current_match_record,
+)
 from app.profile.store import get_confirmed_profile_version, get_latest_confirmed_profile
 from app.rewrite.draft import build_diff, draft_cv, set_claim_origins, validate_claims
 from app.rewrite.export import export_docx, export_pdf
@@ -28,7 +34,8 @@ router = APIRouter(prefix="/cv", tags=["CV drafts"])
     summary="Generate a claim-verified tailored CV draft",
     responses={
         404: {"description": "No confirmed profile or reviewed job was found"},
-        422: {"description": "The match is not eligible or has no scoreable criteria"},
+        409: {"description": "The selected match is outdated"},
+        422: {"description": "The selected match belongs to different profile or job inputs"},
         502: {"description": "The model provider failed or generated unsupported claims"},
         503: {"description": "The model provider is not configured"},
     },
@@ -42,20 +49,30 @@ async def create_cv_draft(request: DraftRequest) -> CvDraftResponse:
     if job is None:
         raise HTTPException(status_code=404, detail="No reviewed job version was found.")
     try:
-        match = await score_match_semantic(
-            profile_id=request.profile_id,
-            profile_version=profile.version,
-            profile=profile.profile,
-            job_id=request.job_id,
-            job_version=job.version,
-            job=job.job,
-        )
-        if match.label not in {"strong_fit", "tailor"}:
-            raise HTTPException(
-                status_code=422,
-                detail="Tailored CV drafts require a strong_fit or tailor match.",
+        if request.match_id is not None:
+            match = require_current_match_record(
+                request.match_id,
+                profile_id=request.profile_id,
+                profile_version=profile.version,
+                job_id=request.job_id,
+                job_version=job.version,
+            )
+        else:
+            match = await evaluate_and_save_match(
+                profile_id=request.profile_id,
+                profile_version=profile.version,
+                profile=profile.profile,
+                job_id=request.job_id,
+                job_version=job.version,
+                job=job.job,
             )
         return await draft_cv(request, profile, job.job, job.version, match)
+    except MatchRecordNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MatchRecordMismatch as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StaleMatchRecord as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException:
         raise
     except ValueError as exc:

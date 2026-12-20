@@ -21,6 +21,7 @@ class ApplicationCreate(BaseModel):
 
     profile_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     job_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    match_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     status: ApplicationStatus = "saved"
     cv_draft_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     cv_version: int | None = Field(default=None, ge=1)
@@ -47,6 +48,7 @@ class ApplicationResponse(BaseModel):
     profile_version: int
     job_id: str
     job_version: int
+    match_id: str | None = None
     status: ApplicationStatus
     match_score: int = Field(ge=0, le=100)
     match_label: str

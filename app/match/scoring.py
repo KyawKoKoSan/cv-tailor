@@ -9,6 +9,8 @@ from typing import Literal
 from app.jobs.schemas import JobExtract, JobRequirement
 from app.match.schemas import (
     CriterionAssessment,
+    EligibilityResult,
+    EligibilitySummaryStatus,
     MatchResponse,
     MatchStrength,
     ProfileEvidence,
@@ -106,12 +108,27 @@ def score_match(
     """Run the legacy keyword baseline retained for deterministic regression comparisons."""
     facts = _profile_facts(profile)
     requirement_results: list[RequirementResult] = []
+    eligibility_results: list[EligibilityResult] = []
     matched_evidence: dict[tuple[str, str], ProfileEvidence] = {}
     gaps: list[str] = []
     must_results: list[RequirementResult] = []
     nice_results: list[RequirementResult] = []
 
-    for requirement in job.requirements:
+    for requirement_index, requirement in enumerate(job.requirements):
+        if requirement.requirement_type == "eligibility":
+            eligibility_results.append(
+                EligibilityResult(
+                    requirement_index=requirement_index,
+                    description=requirement.description.value,
+                    status="unknown",
+                    explanation=(
+                        "Eligibility was not assessed by the keyword baseline; review the "
+                        "constraint and its evidence."
+                    ),
+                    evidence=[],
+                )
+            )
+            continue
         result = _match_requirement(requirement, facts)
         requirement_results.append(result)
         if result.classification == "must":
@@ -132,7 +149,14 @@ def score_match(
         "Requirement matches use deterministic keyword coverage, not semantic or factual "
         "verification."
     ]
-    location_factor, location_note = _location_factor(profile, job)
+    if _location_is_eligibility_constraint(job):
+        location_factor = _unscored_factor(
+            "location",
+            "Location is assessed separately as a hard eligibility constraint.",
+        )
+        location_note = None
+    else:
+        location_factor, location_note = _location_factor(profile, job)
     breakdown.append(location_factor)
     if location_note:
         notes.append(location_note)
@@ -143,11 +167,8 @@ def score_match(
 
     available_points = sum(factor.available_points for factor in breakdown)
     earned_points = sum(factor.points for factor in breakdown)
-    if not available_points:
-        raise ValueError(
-            "This job has no must-have, nice-to-have, seniority, or location criteria to score."
-        )
-    raw_score = round(100 * earned_points / available_points)
+    role_fit_scored = available_points > 0
+    raw_score = round(100 * earned_points / available_points) if role_fit_scored else 0
     missing_must = any(not item.matched for item in must_results)
     score = min(raw_score, 69) if missing_must else raw_score
     if missing_must:
@@ -158,8 +179,14 @@ def score_match(
         job_id=job_id,
         job_version=job_version,
         score=score,
-        label=_label(score),
+        label=_label(score) if role_fit_scored else "unscored",
         score_cap_applied=missing_must and raw_score > 69,
+        role_fit_scored=role_fit_scored,
+        evidence_coverage=_evidence_coverage(requirement_results),
+        evidence_coverage_supported=sum(result.matched for result in requirement_results),
+        evidence_coverage_total=len(requirement_results),
+        eligibility_status=_eligibility_summary_status(eligibility_results),
+        eligibility_results=eligibility_results,
         breakdown=breakdown,
         requirement_results=requirement_results,
         matched_evidence=list(matched_evidence.values()),
@@ -178,23 +205,47 @@ def score_semantic_assessment(
     job: JobExtract,
     assessment: SemanticMatchAssessment,
 ) -> MatchResponse:
-    """Aggregate evidence-grounded semantic assessments into a deterministic score."""
-    if len(assessment.requirements) != len(job.requirements):
-        raise ValueError("The semantic assessment must cover every reviewed job requirement.")
+    """Separate role fit, evidence coverage, and explicit eligibility assessments."""
+    role_fit_requirements = [
+        (index, item)
+        for index, item in enumerate(job.requirements)
+        if item.requirement_type == "role_fit"
+    ]
+    eligibility_requirements = [
+        (index, item)
+        for index, item in enumerate(job.requirements)
+        if item.requirement_type == "eligibility"
+    ]
+    expected_role_indices = [index for index, _ in role_fit_requirements]
+    actual_role_indices = [item.requirement_index for item in assessment.requirements]
+    if actual_role_indices != expected_role_indices:
+        raise ValueError("The semantic assessment must cover every role-fit requirement.")
+    expected_eligibility_indices = [index for index, _ in eligibility_requirements]
+    actual_eligibility_indices = [
+        item.requirement_index for item in assessment.eligibility_constraints
+    ]
+    if actual_eligibility_indices != expected_eligibility_indices:
+        raise ValueError("The semantic assessment must cover every eligibility constraint.")
 
     facts = _profile_facts(profile)
     facts_by_path = {fact.evidence.path: fact.evidence for fact in facts}
     requirement_results: list[RequirementResult] = []
+    eligibility_results: list[EligibilityResult] = []
     matched_evidence: dict[tuple[str, str], ProfileEvidence] = {}
     gaps: list[str] = []
     must_assessments: list[CriterionAssessment] = []
     nice_assessments: list[CriterionAssessment] = []
 
-    for requirement, item in zip(job.requirements, assessment.requirements, strict=True):
+    for (_, requirement), item in zip(
+        role_fit_requirements,
+        assessment.requirements,
+        strict=True,
+    ):
         evidence = [facts_by_path[path] for path in item.evidence_paths]
         result = RequirementResult(
             description=requirement.description.value,
             classification=requirement.classification,
+            requirement_type="role_fit",
             matched=item.match_strength != "not_evidenced",
             match_strength=item.match_strength,
             explanation=item.explanation,
@@ -211,6 +262,24 @@ def score_semantic_assessment(
         if item.match_strength != "strong":
             gaps.append(requirement.description.value)
 
+    for (requirement_index, requirement), item in zip(
+        eligibility_requirements,
+        assessment.eligibility_constraints,
+        strict=True,
+    ):
+        evidence = [facts_by_path[path] for path in item.evidence_paths]
+        eligibility_results.append(
+            EligibilityResult(
+                requirement_index=requirement_index,
+                description=requirement.description.value,
+                status=item.status,
+                explanation=item.explanation,
+                evidence=evidence,
+            )
+        )
+        for fact in evidence:
+            matched_evidence[(fact.path, fact.value)] = fact
+
     breakdown = [
         _semantic_factor("must_haves", must_assessments, 60),
         _semantic_factor("nice_to_haves", nice_assessments, 20),
@@ -220,7 +289,14 @@ def score_semantic_assessment(
         "requirements no credit. Scores are estimates, not hiring decisions."
     ]
 
-    location_factor, location_note = _location_factor(profile, job)
+    if _location_is_eligibility_constraint(job):
+        location_factor = _unscored_factor(
+            "location",
+            "Location is assessed separately as a hard eligibility constraint.",
+        )
+        location_note = None
+    else:
+        location_factor, location_note = _location_factor(profile, job)
     breakdown.append(location_factor)
     if location_note:
         notes.append(location_note)
@@ -240,19 +316,24 @@ def score_semantic_assessment(
 
     available_points = sum(factor.available_points for factor in breakdown)
     earned_points = sum(factor.points for factor in breakdown)
-    if not available_points:
-        raise ValueError(
-            "This job has no must-have, nice-to-have, seniority, or location criteria to score."
-        )
-    score = round(100 * earned_points / available_points)
+    role_fit_scored = available_points > 0
+    score = round(100 * earned_points / available_points) if role_fit_scored else 0
+    if not role_fit_scored:
+        notes.append("Role fit was not scored because no role-fit criteria were available.")
     return MatchResponse(
         profile_id=profile_id,
         profile_version=profile_version,
         job_id=job_id,
         job_version=job_version,
         score=score,
-        label=_label(score),
+        label=_label(score) if role_fit_scored else "unscored",
         score_cap_applied=False,
+        role_fit_scored=role_fit_scored,
+        evidence_coverage=_evidence_coverage(requirement_results),
+        evidence_coverage_supported=sum(result.matched for result in requirement_results),
+        evidence_coverage_total=len(requirement_results),
+        eligibility_status=_eligibility_summary_status(eligibility_results),
+        eligibility_results=eligibility_results,
         breakdown=breakdown,
         requirement_results=requirement_results,
         matched_evidence=list(matched_evidence.values()),
@@ -510,6 +591,36 @@ def _unscored_factor(name: str, explanation: str) -> ScoreFactor:
         available_points=0,
         scored=False,
         explanation=explanation,
+    )
+
+
+def _evidence_coverage(requirements: list[RequirementResult]) -> int | None:
+    if not requirements:
+        return None
+    supported = sum(item.match_strength != "not_evidenced" for item in requirements)
+    return round(100 * supported / len(requirements))
+
+
+def _eligibility_summary_status(
+    constraints: list[EligibilityResult],
+) -> EligibilitySummaryStatus:
+    if not constraints:
+        return "not_required"
+    if any(item.status == "not_met" for item in constraints):
+        return "not_eligible"
+    if any(item.status == "unknown" for item in constraints):
+        return "unknown"
+    return "eligible"
+
+
+def _location_is_eligibility_constraint(job: JobExtract) -> bool:
+    if job.location is None:
+        return False
+    location_tokens = _location_tokens(job.location.value)
+    return any(
+        requirement.requirement_type == "eligibility"
+        and bool(location_tokens & _location_tokens(requirement.description.value))
+        for requirement in job.requirements
     )
 
 

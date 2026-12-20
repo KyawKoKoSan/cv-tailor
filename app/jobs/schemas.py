@@ -24,6 +24,7 @@ class JobRequirement(BaseModel):
 
     description: JobEvidenceText
     classification: Literal["must", "nice", "unspecified"]
+    requirement_type: Literal["role_fit", "eligibility"] = "role_fit"
 
 
 class JobExtract(BaseModel):

@@ -38,8 +38,8 @@ def create_application(
         connection.execute(
             "INSERT INTO applications "
             "(application_id, profile_id, profile_version, job_id, job_version, status, "
-            "match_score, match_label, cv_draft_id, cv_version, note, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "match_id, match_score, match_label, cv_draft_id, cv_version, note, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 application_id,
                 profile_id,
@@ -47,6 +47,7 @@ def create_application(
                 job_id,
                 job_version,
                 status,
+                match.match_id,
                 match.score,
                 match.label,
                 cv_draft_id,
@@ -165,6 +166,7 @@ def _to_response(
         profile_version=row["profile_version"],
         job_id=row["job_id"],
         job_version=row["job_version"],
+        match_id=row["match_id"],
         status=row["status"],
         match_score=row["match_score"],
         match_label=row["match_label"],
@@ -192,6 +194,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
             profile_version INTEGER NOT NULL,
             job_id TEXT NOT NULL,
             job_version INTEGER NOT NULL,
+            match_id TEXT,
             status TEXT NOT NULL CHECK (
                 status IN (
                     'saved', 'skipped', 'tailored', 'applied',
@@ -209,6 +212,11 @@ def _initialize(connection: sqlite3.Connection) -> None:
         )
         """
     )
+    columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(applications)").fetchall()
+    }
+    if "match_id" not in columns:
+        connection.execute("ALTER TABLE applications ADD COLUMN match_id TEXT")
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS application_status_events (

@@ -58,6 +58,7 @@ export interface JobEvidenceText {
 export interface JobRequirement {
   description: JobEvidenceText
   classification: 'must' | 'nice' | 'unspecified'
+  requirement_type: 'role_fit' | 'eligibility'
 }
 
 export interface Job {
@@ -81,13 +82,31 @@ export interface JobHistory {
 }
 
 export interface MatchResult {
+  match_id: string | null
+  created_at: string | null
+  stale: boolean
+  prompt_version: string | null
+  model: string | null
+  scoring_version: string | null
   profile_id: string
   profile_version: number
   job_id: string
   job_version: number
   score: number
-  label: 'strong_fit' | 'tailor' | 'weak_fit' | 'skip'
+  label: 'strong_fit' | 'tailor' | 'weak_fit' | 'skip' | 'unscored'
   score_cap_applied: boolean
+  role_fit_scored: boolean
+  evidence_coverage: number | null
+  evidence_coverage_supported: number
+  evidence_coverage_total: number
+  eligibility_status: 'eligible' | 'not_eligible' | 'unknown' | 'not_required'
+  eligibility_results: Array<{
+    requirement_index: number
+    description: string
+    status: 'met' | 'not_met' | 'unknown'
+    explanation: string
+    evidence: ProfileEvidence[]
+  }>
   breakdown: Array<{
     name: string
     points: number
@@ -98,6 +117,7 @@ export interface MatchResult {
   requirement_results: Array<{
     description: string
     classification: 'must' | 'nice' | 'unspecified'
+    requirement_type: 'role_fit' | 'eligibility'
     matched: boolean
     match_strength: 'strong' | 'partial' | 'not_evidenced'
     explanation: string
@@ -156,6 +176,7 @@ export interface CvDraft {
   profile_version: number
   job_id: string
   job_version: number
+  match_id: string | null
   match_score: number
   match_label: string
   created_at: string
@@ -179,6 +200,7 @@ export interface Application {
   profile_version: number
   job_id: string
   job_version: number
+  match_id: string | null
   status: ApplicationStatus
   match_score: number
   match_label: string

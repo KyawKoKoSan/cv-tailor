@@ -88,8 +88,21 @@ export const api = {
     return request('/matches', jsonBody({ profile_id: profileId, job_id: jobId }))
   },
 
-  createDraft(profileId: string, jobId: string): Promise<CvDraft> {
-    return request('/cv/drafts', jsonBody({ profile_id: profileId, job_id: jobId }))
+  getMatchHistory(profileId: string, jobId: string): Promise<{ matches: MatchResult[] }> {
+    const query = new URLSearchParams({ profile_id: profileId, job_id: jobId })
+    return request(`/matches?${query}`)
+  },
+
+  getMatch(matchId: string): Promise<MatchResult> {
+    return request(`/matches/${matchId}`)
+  },
+
+  createDraft(profileId: string, jobId: string, matchId: string): Promise<CvDraft> {
+    return request('/cv/drafts', jsonBody({
+      profile_id: profileId,
+      job_id: jobId,
+      match_id: matchId,
+    }))
   },
 
   saveDraft(draftId: string, document: CvDocument): Promise<CvDraft> {
@@ -107,6 +120,7 @@ export const api = {
   createApplication(input: {
     profile_id: string
     job_id: string
+    match_id?: string
     status: ApplicationStatus
     cv_draft_id?: string
     cv_version?: number

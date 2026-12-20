@@ -22,7 +22,7 @@ from app.batches.store import (
 from app.jobs.extract import extract_job
 from app.jobs.schemas import JobSubmission
 from app.jobs.store import get_latest_confirmed_job
-from app.match.semantic import score_match_semantic
+from app.match.service import evaluate_and_save_match
 from app.profile.store import get_latest_confirmed_profile
 from app.rewrite.draft import draft_cv
 from app.rewrite.schemas import DraftRequest
@@ -66,7 +66,7 @@ async def _draft_cv(profile_id: str, job_id: str) -> str:
     job = get_latest_confirmed_job(job_id)
     if job is None:
         raise ValueError("No reviewed job version was found.")
-    match = await score_match_semantic(
+    match = await evaluate_and_save_match(
         profile_id=profile_id,
         profile_version=profile.version,
         profile=profile.profile,
@@ -74,7 +74,7 @@ async def _draft_cv(profile_id: str, job_id: str) -> str:
         job_version=job.version,
         job=job.job,
     )
-    request = DraftRequest(profile_id=profile_id, job_id=job_id)
+    request = DraftRequest(profile_id=profile_id, job_id=job_id, match_id=match.match_id)
     result = await draft_cv(request, profile, job.job, job.version, match)
     return result.draft_id
 

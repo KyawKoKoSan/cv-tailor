@@ -15,11 +15,15 @@ from pydantic import ValidationError
 
 from app import llm
 from app.jobs.schemas import JobExtract
-from app.match.schemas import CriterionAssessment, MatchResponse, SemanticMatchAssessment
+from app.match.schemas import (
+    CriterionAssessment,
+    MatchResponse,
+    SemanticMatchAssessment,
+)
 from app.match.scoring import profile_evidence, score_semantic_assessment
 from app.profile.schemas import ProfileExtract
 
-PROMPT_VERSION = "assess_match_v1"
+PROMPT_VERSION = "assess_match_v2"
 
 
 async def score_match_semantic(
@@ -91,11 +95,27 @@ def _validate_assessment(
     profile: ProfileExtract,
     job: JobExtract,
 ) -> None:
-    expected = list(range(len(job.requirements)))
-    actual = [item.requirement_index for item in assessment.requirements]
-    if actual != expected:
+    expected_role_indices = [
+        index
+        for index, requirement in enumerate(job.requirements)
+        if requirement.requirement_type == "role_fit"
+    ]
+    actual_role_indices = [item.requirement_index for item in assessment.requirements]
+    if actual_role_indices != expected_role_indices:
         raise _InvalidAssessment(
-            "Requirements must be assessed once each, in their original order."
+            "Role-fit requirements must be assessed once each, in their original order."
+        )
+    expected_eligibility_indices = [
+        index
+        for index, requirement in enumerate(job.requirements)
+        if requirement.requirement_type == "eligibility"
+    ]
+    actual_eligibility_indices = [
+        item.requirement_index for item in assessment.eligibility_constraints
+    ]
+    if actual_eligibility_indices != expected_eligibility_indices:
+        raise _InvalidAssessment(
+            "Eligibility constraints must be assessed once each, in their original order."
         )
 
     available_paths = {fact.path for fact in profile_evidence(profile)}
@@ -112,6 +132,17 @@ def _validate_assessment(
             raise _InvalidAssessment("Unsupported criteria must not cite supporting evidence.")
         if item.match_strength != "not_evidenced" and not item.evidence_paths:
             raise _InvalidAssessment("Supported criteria must cite at least one profile fact.")
+
+    for item in assessment.eligibility_constraints:
+        if len(item.evidence_paths) != len(set(item.evidence_paths)):
+            raise _InvalidAssessment("Eligibility evidence paths must not be repeated.")
+        unknown = set(item.evidence_paths) - available_paths
+        if unknown:
+            raise _InvalidAssessment("Eligibility evidence must reference confirmed profile facts.")
+        if item.status == "unknown" and item.evidence_paths:
+            raise _InvalidAssessment("Unknown eligibility must not cite conclusive evidence.")
+        if item.status != "unknown" and not item.evidence_paths:
+            raise _InvalidAssessment("A determined eligibility status must cite profile evidence.")
 
     if job.seniority is None and assessment.seniority is not None:
         raise _InvalidAssessment("Do not assess seniority when the job does not specify a level.")
@@ -141,6 +172,7 @@ def _messages(profile: ProfileExtract, job: JobExtract) -> list[ChatCompletionMe
             {
                 "requirement_index": index,
                 "classification": requirement.classification,
+                "requirement_type": requirement.requirement_type,
                 "description": requirement.description.value,
                 "evidence_quote": requirement.description.evidence.quote,
             }

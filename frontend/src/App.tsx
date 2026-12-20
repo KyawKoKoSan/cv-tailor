@@ -108,6 +108,7 @@ function App() {
   const [job, setJob] = useState<Job | null>(null)
   const [jobConfirmed, setJobConfirmed] = useState(false)
   const [match, setMatch] = useState<MatchResult | null>(null)
+  const [matchHistory, setMatchHistory] = useState<MatchResult[]>([])
   const [draft, setDraft] = useState<CvDraft | null>(null)
   const [applications, setApplications] = useState<Application[]>([])
   const [batch, setBatch] = useState<Batch | null>(null)
@@ -169,6 +170,20 @@ function App() {
     })
     return () => { active = false }
   }, [activeJobId])
+
+  useEffect(() => {
+    if (!profileId || !activeJobId || !profileConfirmed || !jobConfirmed) return
+    let active = true
+    api.getMatchHistory(profileId, activeJobId).then((result) => {
+      if (active) {
+        setMatchHistory(result.matches)
+        setMatch((current) => current ?? result.matches[0] ?? null)
+      }
+    }).catch((caught: unknown) => {
+      if (active) setError(`Could not load match history: ${errorMessage(caught)}`)
+    })
+    return () => { active = false }
+  }, [profileId, activeJobId, profileConfirmed, jobConfirmed])
 
   useEffect(() => {
     let active = true
@@ -243,6 +258,7 @@ function App() {
     setJob(null)
     setJobConfirmed(false)
     setMatch(null)
+    setMatchHistory([])
     setDraft(null)
   }
 
@@ -254,6 +270,7 @@ function App() {
     setProfile(null)
     setProfileConfirmed(false)
     setMatch(null)
+    setMatchHistory([])
     setDraft(null)
     setNotice(`CV uploaded${uploaded.pages ? ` · ${uploaded.pages} pages` : ''}. Extract your profile when ready.`)
   }
@@ -272,6 +289,9 @@ function App() {
     const result = await api.confirmProfile(profileId, profile)
     setProfile(result.profile)
     setProfileConfirmed(true)
+    setMatch(null)
+    setMatchHistory([])
+    setDraft(null)
     setNotice(`Profile confirmed · version ${result.version}`)
   }
 
@@ -279,6 +299,7 @@ function App() {
     setProfile(updated)
     setProfileConfirmed(false)
     setMatch(null)
+    setMatchHistory([])
     setDraft(null)
   }
 
@@ -309,6 +330,7 @@ function App() {
       return updated
     })
     setMatch(null)
+    setMatchHistory([])
     setDraft(null)
     setNotice(`Role reviewed · version ${result.version}`)
   }
@@ -317,13 +339,17 @@ function App() {
     if (!profileId || !activeJobId) throw new Error('Add a profile and target role first.')
     const result = await api.match(profileId, activeJobId)
     setMatch(result)
+    setMatchHistory((old) => [result, ...old.filter((item) => item.match_id !== result.match_id)])
     setDraft(null)
     setNotice('Fit analysis is ready.')
   }
 
   async function createDraft() {
     if (!profileId || !activeJobId) throw new Error('Add a profile and target role first.')
-    const result = await api.createDraft(profileId, activeJobId)
+    if (!match?.match_id || match.stale) {
+      throw new Error('Recalculate an up-to-date match before drafting a CV.')
+    }
+    const result = await api.createDraft(profileId, activeJobId, match.match_id)
     setDraft(result)
     setNotice('Tailored CV draft created. Review every claim before using it.')
   }
@@ -347,9 +373,12 @@ function App() {
 
   async function addApplication() {
     if (!profileId || !activeJobId) throw new Error('Add a confirmed profile and reviewed job first.')
+    if (match?.stale) throw new Error('Recalculate the outdated match before tracking this opportunity.')
+    const matchId = match?.match_id ?? draft?.match_id
     const created = await api.createApplication({
       profile_id: profileId,
       job_id: activeJobId,
+      ...(matchId ? { match_id: matchId } : {}),
       status: draft ? 'tailored' : 'saved',
       ...(draft ? { cv_draft_id: draft.draft_id, cv_version: draft.version } : {}),
     })
@@ -477,6 +506,7 @@ function App() {
               profileConfirmed={profileConfirmed}
               profileId={profileId}
               match={match}
+              matchHistory={matchHistory}
               draft={draft}
               batchText={batchText}
               setBatchText={setBatchText}
@@ -487,6 +517,10 @@ function App() {
               onJobChange={setJob}
               onConfirmJob={() => run('confirm-job', confirmJob)}
               onMatch={() => run('match', calculateMatch)}
+              onSelectMatch={(selected) => {
+                setMatch(selected)
+                setDraft(null)
+              }}
               onDraft={() => run('draft', createDraft)}
               onDraftChange={(document) => setDraft((old) => old ? { ...old, document } : old)}
               onSaveDraft={(document) => run('save-draft', () => saveDraft(document))}
@@ -1049,6 +1083,7 @@ function JobsPage({
   profileConfirmed,
   profileId,
   match,
+  matchHistory,
   draft,
   batchText,
   setBatchText,
@@ -1059,6 +1094,7 @@ function JobsPage({
   onJobChange,
   onConfirmJob,
   onMatch,
+  onSelectMatch,
   onDraft,
   onDraftChange,
   onSaveDraft,
@@ -1075,6 +1111,7 @@ function JobsPage({
   profileConfirmed: boolean
   profileId: string
   match: MatchResult | null
+  matchHistory: MatchResult[]
   draft: CvDraft | null
   batchText: string
   setBatchText: (value: string) => void
@@ -1085,6 +1122,7 @@ function JobsPage({
   onJobChange: (job: Job) => void
   onConfirmJob: () => void
   onMatch: () => void
+  onSelectMatch: (match: MatchResult) => void
   onDraft: () => void
   onDraftChange: (document: CvDocument) => void
   onSaveDraft: (document: CvDocument) => void
@@ -1092,6 +1130,7 @@ function JobsPage({
   onAddApplication: () => void
   onOpenApplications: () => void
 }) {
+  const displayedMatch = match ?? matchHistory[0] ?? null
   return (
     <div className="jobs-layout">
       <section className="panel main-panel">
@@ -1138,7 +1177,16 @@ function JobsPage({
           </div>
         )}
 
-        {match && <MatchPanel match={match} busy={busy} onDraft={onDraft} draftExists={Boolean(draft)} />}
+        {displayedMatch && (
+          <MatchPanel
+            match={displayedMatch}
+            history={matchHistory}
+            busy={busy}
+            onSelectMatch={onSelectMatch}
+            onDraft={onDraft}
+            draftExists={Boolean(draft)}
+          />
+        )}
 
         {draft && <CvEditor draft={draft} busy={busy} onChange={onDraftChange} onSave={onSaveDraft} onAddApplication={onAddApplication} onOpenApplications={onOpenApplications} />}
       </section>
@@ -1208,6 +1256,10 @@ function JobReview({
               <select id={`classification-${index}`} value={requirement.classification} disabled={confirmed} onChange={(event) => updateRequirement(index, { ...requirement, classification: event.target.value as JobRequirement['classification'] })}>
                 <option value="must">Must-have</option><option value="nice">Nice-to-have</option><option value="unspecified">Unspecified</option>
               </select>
+              <label className="sr-only" htmlFor={`requirement-type-${index}`}>Requirement type</label>
+              <select id={`requirement-type-${index}`} value={requirement.requirement_type} disabled={confirmed} onChange={(event) => updateRequirement(index, { ...requirement, requirement_type: event.target.value as JobRequirement['requirement_type'] })}>
+                <option value="role_fit">Role fit</option><option value="eligibility">Hard eligibility</option>
+              </select>
             </div>
           ))}
           {job.requirements.length === 0 && <p className="empty-hint">No requirements were extracted. Review the description or paste a fuller version.</p>}
@@ -1250,21 +1302,66 @@ function JobEvidenceInput({
 
 function MatchPanel({
   match,
+  history,
   busy,
+  onSelectMatch,
   onDraft,
   draftExists,
 }: {
   match: MatchResult
+  history: MatchResult[]
   busy: string
+  onSelectMatch: (match: MatchResult) => void
   onDraft: () => void
   draftExists: boolean
 }) {
+  const scoreSummary = !match.role_fit_scored
+    ? 'Role fit is not scored yet.'
+    : match.score >= 85
+      ? 'A strong alignment.'
+      : match.score >= 70
+        ? 'A promising direction.'
+        : 'Some gaps to consider.'
   return (
     <section className="match-section">
-      <div className="match-section-heading"><div><p className="eyebrow">STEP 03 · YOUR FIT</p><h3>Where your story meets the role</h3></div><span className={`match-label ${match.label}`}>{displayLabel(match.label)}</span></div>
+      <div className="match-section-heading"><div><p className="eyebrow">STEP 03 · YOUR FIT</p><h3>Where your story meets the role</h3></div><span className={`match-label ${match.label}`}>{match.stale ? 'Outdated match' : displayLabel(match.label)}</span></div>
+      {history.length > 1 && (
+        <div className="match-history">
+          <div className="subsection-title"><h4>Saved match records</h4><span>Newest first · inputs are versioned</span></div>
+          <div className="match-history-list">
+            {history.map((item, index) => (
+              <button
+                type="button"
+                key={item.match_id ?? `match-history-${index}`}
+                className={`match-history-item${item.match_id === match.match_id ? ' selected' : ''}`}
+                aria-pressed={item.match_id === match.match_id}
+                onClick={() => onSelectMatch(item)}
+              >
+                <span>v{item.profile_version} · v{item.job_version}</span>
+                <strong>{item.role_fit_scored ? `${item.score}% fit` : 'Fit not scored'}</strong>
+                <small>{item.stale ? 'Outdated' : item.created_at ? new Date(item.created_at).toLocaleString() : 'Saved match'}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="match-summary">
-        <div className="score-circle" style={{ '--score': `${match.score * 3.6}deg` } as React.CSSProperties}><div><strong>{match.score}</strong><span>FIT SCORE</span></div></div>
-        <div className="match-summary-copy"><h4>{match.score >= 85 ? 'A strong alignment.' : match.score >= 70 ? 'A promising direction.' : 'Some gaps to consider.'}</h4><p>A useful signal, not a hiring decision. Explore the evidence and gaps below.</p>{match.score_cap_applied && <span className="score-cap"><CircleHelp size={14} /> A missing must-have caps the score.</span>}</div>
+        <div className="score-circle" style={{ '--score': `${match.score * 3.6}deg` } as React.CSSProperties}><div><strong>{match.role_fit_scored ? match.score : '—'}</strong><span>ROLE FIT</span></div></div>
+        <div className="match-summary-copy"><h4>{scoreSummary}</h4><p>Role fit estimates how well supported role requirements align. It is not a hiring decision.</p>{match.score_cap_applied && <span className="score-cap"><CircleHelp size={14} /> A missing role must-have caps this score.</span>}</div>
+      </div>
+      <div className="match-dimensions">
+        <div className="match-dimension">
+          <span>Evidence coverage</span>
+          <strong>{match.evidence_coverage === null ? 'Not scored' : `${match.evidence_coverage}%`}</strong>
+          <small>{match.evidence_coverage_total
+            ? `${match.evidence_coverage_supported} of ${match.evidence_coverage_total} role requirements have supporting evidence.`
+            : 'No role-fit requirements were extracted.'}</small>
+        </div>
+        <div className={`match-dimension eligibility-${match.eligibility_status}`}>
+          <span>Hard eligibility</span>
+          <strong>{displayLabel(match.eligibility_status)}</strong>
+          <small>Eligibility is separate from fit. Unknown or unmet constraints are warnings, not blockers.</small>
+        </div>
       </div>
       <div className="factor-list">
         {match.breakdown.map((factor) => (
@@ -1275,6 +1372,21 @@ function MatchPanel({
           </div>
         ))}
       </div>
+      {match.eligibility_results.length > 0 && (
+        <div className="eligibility-results">
+          <div className="subsection-title"><h4>Hard eligibility constraints</h4><span>Explicit evidence only</span></div>
+          {match.eligibility_results.map((result) => (
+            <div className={`eligibility-result eligibility-${result.status}`} key={`eligibility-${result.requirement_index}`}>
+              <span className="eligibility-status">{displayLabel(result.status)}</span>
+              <div className="result-copy">
+                <strong>{result.description}</strong>
+                <small>{result.explanation}</small>
+                {result.evidence.length > 0 && <small>{result.evidence.map((item) => `${item.path} · ${evidenceSourceLabel(item.source)}: “${item.quote}”`).join(' · ')}</small>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="requirement-results">
         <div className="subsection-title"><h4>Requirement-by-requirement</h4><span>{match.requirement_results.filter((item) => item.match_strength === 'strong').length} strong · {match.requirement_results.filter((item) => item.match_strength === 'partial').length} partial</span></div>
         {match.requirement_results.map((result, index) => (
@@ -1293,9 +1405,10 @@ function MatchPanel({
         ))}
       </div>
       {match.notes.length > 0 && <div className="match-caveat"><CircleHelp size={15} /><span>{match.notes.join(' ')}</span></div>}
+      {match.stale && <div className="match-caveat stale-match-warning"><CircleHelp size={15} /><span>This match used an older profile or job version. Recalculate before drafting or tracking this opportunity.</span></div>}
       <div className="match-action">
-        <div><Sparkles size={17} /><span><strong>Ready to make it yours?</strong><small>Drafts only use claims tied to your confirmed profile.</small></span></div>
-        <button type="button" className="button button-primary" disabled={Boolean(busy) || !['strong_fit', 'tailor'].includes(match.label)} onClick={onDraft}>
+        <div><Sparkles size={17} /><span><strong>Ready to make it yours?</strong><small>Any fit score can proceed; every draft is checked against your confirmed profile.</small></span></div>
+        <button type="button" className="button button-primary" disabled={Boolean(busy) || match.stale || !match.match_id} onClick={onDraft}>
           {busy === 'draft' ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
           {draftExists ? 'Create a new draft' : 'Draft my CV'}
         </button>

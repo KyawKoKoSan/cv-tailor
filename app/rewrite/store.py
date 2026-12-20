@@ -159,6 +159,7 @@ def _to_draft_response(draft_id: str, row: sqlite3.Row) -> CvDraftResponse:
         profile_version=row["profile_version"],
         job_id=row["job_id"],
         job_version=row["job_version"],
+        match_id=match.match_id,
         match_score=match.score,
         match_label=match.label,
         created_at=datetime.fromisoformat(row["created_at"]),

@@ -1634,7 +1634,7 @@
 
 .requirement-review {
   display: grid;
-  grid-template-columns: 23px minmax(0, 1fr) 105px;
+  grid-template-columns: 23px minmax(0, 1fr) 105px 128px;
   align-items: start;
   gap: 8px;
   padding: 10px;
@@ -1767,6 +1767,48 @@
 .match-label.tailor { color: #80622e; background: #faf2df; }
 .match-label.weak_fit { color: #8d5a31; background: #fcf0e4; }
 .match-label.skip { color: #8c4949; background: #faeaea; }
+.match-label.unscored { color: #6d786f; background: #eff2ee; }
+
+.match-history {
+  margin: 14px 0;
+}
+
+.match-history-list {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 0 5px;
+}
+
+.match-history-item {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 3px;
+  min-width: 125px;
+  padding: 8px;
+  border: 1px solid #e3e9e2;
+  border-radius: 8px;
+  color: #657369;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.match-history-item.selected {
+  border-color: #80ae91;
+  background: #f3f8f3;
+}
+
+.match-history-item span,
+.match-history-item small {
+  color: #88938a;
+  font-size: 7px;
+}
+
+.match-history-item strong {
+  color: #526457;
+  font-size: 8px;
+}
 
 .match-summary {
   display: flex;
@@ -1831,6 +1873,81 @@
   margin-top: 7px;
   color: #926b3c;
   font-size: 8px;
+}
+
+.match-dimensions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin: 12px 0;
+}
+
+.match-dimension {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid #e5ebe3;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.match-dimension > span {
+  color: #7c897f;
+  font-size: 8px;
+}
+
+.match-dimension > strong {
+  color: #486454;
+  font-size: 12px;
+}
+
+.match-dimension > small {
+  color: #859188;
+  font-size: 7px;
+  line-height: 1.45;
+}
+
+.match-dimension.eligibility-not_eligible > strong,
+.eligibility-result.eligibility-not_met .eligibility-status {
+  color: #985b4e;
+}
+
+.match-dimension.eligibility-unknown > strong,
+.eligibility-result.eligibility-unknown .eligibility-status {
+  color: #89713b;
+}
+
+.eligibility-results {
+  margin: 14px 0;
+  padding-top: 13px;
+  border-top: 1px solid #e9ece6;
+}
+
+.eligibility-result {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px;
+  padding: 9px 0;
+  border-top: 1px solid #f0f1ed;
+}
+
+.eligibility-status {
+  color: #4a7c61;
+  font-size: 8px;
+  font-weight: 650;
+}
+
+.eligibility-result.eligibility-unknown .eligibility-status {
+  color: #89713b;
+}
+
+.eligibility-result.eligibility-not_met .eligibility-status {
+  color: #985b4e;
+}
+
+.stale-match-warning {
+  color: #8a643b;
+  background: #fbf3e7;
 }
 
 .factor-list {
@@ -2906,6 +3023,10 @@
     grid-column: 2;
     width: fit-content;
     min-width: 130px;
+  }
+
+  .match-dimensions {
+    grid-template-columns: 1fr;
   }
 
   .match-action-panel,
