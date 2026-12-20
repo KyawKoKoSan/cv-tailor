@@ -20,7 +20,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react'
-import { api } from './api'
+import { api, ApiError } from './api'
 import type {
   Application,
   ApplicationStatus,
@@ -41,6 +41,7 @@ type View = 'overview' | 'profile' | 'jobs' | 'applications'
 type SavedJob = { id: string; title: string; company: string }
 
 const PROFILE_KEY = 'cv-tailor.profile-id'
+const PROFILE_PENDING_EXTRACTION_KEY = 'cv-tailor.profile-pending-extraction-id'
 const JOBS_KEY = 'cv-tailor.saved-jobs'
 const ACTIVE_JOB_KEY = 'cv-tailor.active-job-id'
 const BATCH_KEY = 'cv-tailor.batch-id'
@@ -100,6 +101,7 @@ function App() {
 
   useEffect(() => {
     if (!profileId) return
+    if (localStorage.getItem(PROFILE_PENDING_EXTRACTION_KEY) === profileId) return
     let active = true
     api.getProfile(profileId).then((history) => {
       if (!active) return
@@ -108,12 +110,16 @@ function App() {
         setProfile(current.profile)
         setProfileConfirmed(current.confirmed)
       }
-    }).catch(() => {
-      if (active) {
-        setProfile(null)
-        setProfileConfirmed(false)
-        setError('Could not load the saved profile. Upload the CV again or check that the API is running.')
+    }).catch((caught: unknown) => {
+      if (!active) return
+      setProfile(null)
+      setProfileConfirmed(false)
+      if (caught instanceof ApiError && caught.status === 404) {
+        localStorage.setItem(PROFILE_PENDING_EXTRACTION_KEY, profileId)
+        setError('')
+        return
       }
+      setError('Could not load the saved profile. Upload the CV again or check that the API is running.')
     })
     return () => { active = false }
   }, [profileId])
@@ -216,6 +222,7 @@ function App() {
 
   async function uploadCv(file: File) {
     const uploaded = await api.uploadProfile(file)
+    localStorage.setItem(PROFILE_PENDING_EXTRACTION_KEY, uploaded.profile_id)
     setProfileId(uploaded.profile_id)
     localStorage.setItem(PROFILE_KEY, uploaded.profile_id)
     setProfile(null)
@@ -228,6 +235,7 @@ function App() {
   async function extractProfile() {
     if (!profileId) throw new Error('Upload a CV first.')
     const result = await api.extractProfile(profileId)
+    localStorage.removeItem(PROFILE_PENDING_EXTRACTION_KEY)
     setProfile(result.profile)
     setProfileConfirmed(false)
     setNotice('Profile draft is ready. Review the fields and evidence before confirming.')
