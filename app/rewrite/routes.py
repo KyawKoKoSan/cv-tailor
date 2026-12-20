@@ -190,11 +190,18 @@ const render = doc => {{
   preview.replaceChildren();
   add(preview, "h1", doc.full_name.text);
   if (doc.location) add(preview, "p", doc.location.text);
+  const contacts = [doc.email, doc.phone, doc.linkedin_url, doc.github_url, doc.portfolio_url]
+    .filter(Boolean).map(item => item.text);
+  if (contacts.length) add(preview, "p", contacts.join(" · "));
   if (doc.summary) {{
     add(preview, "h2", "Professional Summary");
     add(preview, "p", doc.summary.text);
   }}
   section("Skills", doc.skills.map(item => item.text));
+  section("Projects", doc.projects.map(item => item.text));
+  section("Certifications", doc.certifications.map(item => item.text));
+  section("Awards", doc.awards.map(item => item.text));
+  section("Publications", doc.publications.map(item => item.text));
   if (doc.experience.length) {{
     add(preview, "h2", "Experience");
     doc.experience.forEach(role => {{

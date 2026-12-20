@@ -23,10 +23,19 @@ export interface Role {
 export interface Profile {
   full_name: EvidenceText | null
   location: EvidenceText | null
+  email: EvidenceText | null
+  phone: EvidenceText | null
+  linkedin_url: EvidenceText | null
+  github_url: EvidenceText | null
+  portfolio_url: EvidenceText | null
   roles: Role[]
   skills: EvidenceText[]
   education: EvidenceText[]
   languages: EvidenceText[]
+  projects: EvidenceText[]
+  certifications: EvidenceText[]
+  awards: EvidenceText[]
+  publications: EvidenceText[]
 }
 
 export interface ProfileHistory {
@@ -125,10 +134,19 @@ export interface CvDocument {
   full_name: CvClaim
   location: CvClaim | null
   summary: CvClaim | null
+  email: CvClaim | null
+  phone: CvClaim | null
+  linkedin_url: CvClaim | null
+  github_url: CvClaim | null
+  portfolio_url: CvClaim | null
   skills: CvClaim[]
   experience: CvExperience[]
   education: CvClaim[]
   languages: CvClaim[]
+  projects: CvClaim[]
+  certifications: CvClaim[]
+  awards: CvClaim[]
+  publications: CvClaim[]
 }
 
 export interface CvDraft {

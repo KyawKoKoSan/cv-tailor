@@ -45,6 +45,10 @@ def export_docx(document: CvDocument) -> bytes:
     if document.location:
         contact = word.add_paragraph(document.location.text)
         contact.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    contact_details = _contact_details(document)
+    if contact_details:
+        contact = word.add_paragraph(" · ".join(contact_details))
+        contact.alignment = WD_ALIGN_PARAGRAPH.CENTER
     provenance = _source_provenance(document)
     if provenance:
         word.core_properties.comments = f"CV Tailor source provenance: {provenance}"
@@ -73,6 +77,16 @@ def export_docx(document: CvDocument) -> bytes:
                 paragraph = word.add_paragraph(style="List Bullet")
                 paragraph.paragraph_format.space_after = Pt(2)
                 paragraph.add_run(bullet.text)
+    for heading, items in (
+        ("Projects", document.projects),
+        ("Certifications", document.certifications),
+        ("Awards", document.awards),
+        ("Publications", document.publications),
+    ):
+        if items:
+            _docx_heading(word, heading)
+            for item in items:
+                word.add_paragraph(item.text, style="List Bullet")
     if document.education:
         _docx_heading(word, "Education")
         for item in document.education:
@@ -142,6 +156,9 @@ def export_pdf(document: CvDocument) -> bytes:
     ]
     if document.location:
         story.append(Paragraph(escape(document.location.text), contact_style))
+    contact_details = _contact_details(document)
+    if contact_details:
+        story.append(Paragraph(" · ".join(escape(item) for item in contact_details), contact_style))
     if document.summary:
         _pdf_section(story, "Professional Summary", section_style)
         story.append(Paragraph(escape(document.summary.text), body_style))
@@ -164,6 +181,15 @@ def export_pdf(document: CvDocument) -> bytes:
                 Paragraph(f"&#8226; {escape(bullet.text)}", bullet_style) for bullet in item.bullets
             )
             story.append(KeepTogether(block))
+    for heading, items in (
+        ("Projects", document.projects),
+        ("Certifications", document.certifications),
+        ("Awards", document.awards),
+        ("Publications", document.publications),
+    ):
+        if items:
+            _pdf_section(story, heading, section_style)
+            story.extend(Paragraph(f"&#8226; {escape(item.text)}", bullet_style) for item in items)
     if document.education:
         _pdf_section(story, "Education", section_style)
         story.extend(Paragraph(escape(item.text), body_style) for item in document.education)
@@ -216,13 +242,26 @@ def _date_range(start: str | None, end: str | None) -> str:
 
 def _source_provenance(document: CvDocument) -> str:
     claims = [document.full_name]
-    if document.location:
-        claims.append(document.location)
-    if document.summary:
-        claims.append(document.summary)
+    claims.extend(
+        claim
+        for claim in (
+            document.location,
+            document.summary,
+            document.email,
+            document.phone,
+            document.linkedin_url,
+            document.github_url,
+            document.portfolio_url,
+        )
+        if claim is not None
+    )
     claims.extend(document.skills)
     claims.extend(document.education)
     claims.extend(document.languages)
+    claims.extend(document.projects)
+    claims.extend(document.certifications)
+    claims.extend(document.awards)
+    claims.extend(document.publications)
     for experience in document.experience:
         claims.extend((experience.title, experience.company))
         if experience.start_date:
@@ -234,3 +273,17 @@ def _source_provenance(document: CvDocument) -> str:
         {path for claim in claims if claim.source_origin != "cv" for path in claim.source_paths}
     )
     return ", ".join(paths)[:1_000]
+
+
+def _contact_details(document: CvDocument) -> list[str]:
+    return [
+        claim.text
+        for claim in (
+            document.email,
+            document.phone,
+            document.linkedin_url,
+            document.github_url,
+            document.portfolio_url,
+        )
+        if claim is not None
+    ]

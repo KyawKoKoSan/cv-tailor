@@ -27,7 +27,7 @@ from app.rewrite.schemas import (
 )
 from app.rewrite.store import save_draft
 
-PROMPT_VERSION = "draft_cv_v2"
+PROMPT_VERSION = "draft_cv_v3"
 _TOKEN_PATTERN = re.compile(r"\.net|c\+\+|c#|[a-z0-9]+")
 
 
@@ -54,6 +54,7 @@ async def draft_cv(
                 CvDocument,
                 operation="cv_drafting",
             )
+            _set_contact_claims(document, profile.profile)
             violations = validate_claims(document, profile.profile)
             if not violations:
                 break
@@ -150,6 +151,11 @@ def validate_claims(document: CvDocument, profile: ProfileExtract) -> list[Claim
     check("full_name", document.full_name)
     check("location", document.location)
     check("summary", document.summary)
+    check("email", document.email)
+    check("phone", document.phone)
+    check("linkedin_url", document.linkedin_url)
+    check("github_url", document.github_url)
+    check("portfolio_url", document.portfolio_url)
     for index, item in enumerate(document.skills):
         check(f"skills[{index}]", item)
     for index, experience in enumerate(document.experience):
@@ -164,6 +170,14 @@ def validate_claims(document: CvDocument, profile: ProfileExtract) -> list[Claim
         check(f"education[{index}]", item)
     for index, item in enumerate(document.languages):
         check(f"languages[{index}]", item)
+    for index, item in enumerate(document.projects):
+        check(f"projects[{index}]", item)
+    for index, item in enumerate(document.certifications):
+        check(f"certifications[{index}]", item)
+    for index, item in enumerate(document.awards):
+        check(f"awards[{index}]", item)
+    for index, item in enumerate(document.publications):
+        check(f"publications[{index}]", item)
     return violations
 
 
@@ -178,10 +192,19 @@ def _messages(
         .read_text(encoding="utf-8")
     )
     system_message: ChatCompletionSystemMessageParam = {"role": "system", "content": prompt}
+    profile_for_model = profile.model_copy(
+        update={
+            "email": None,
+            "phone": None,
+            "linkedin_url": None,
+            "github_url": None,
+            "portfolio_url": None,
+        }
+    )
     user_message: ChatCompletionUserMessageParam = {
         "role": "user",
         "content": (
-            f"Confirmed profile:\n{profile.model_dump_json(indent=2)}\n\n"
+            f"Confirmed profile:\n{profile_for_model.model_dump_json(indent=2)}\n\n"
             f"Reviewed job:\n{job.model_dump_json(indent=2)}\n\n"
             f"Explainable match:\n{match.model_dump_json(indent=2)}"
         ),
@@ -198,6 +221,11 @@ def _profile_facts(profile: ProfileExtract) -> dict[str, str]:
 
     add("full_name", profile.full_name)
     add("location", profile.location)
+    add("email", profile.email)
+    add("phone", profile.phone)
+    add("linkedin_url", profile.linkedin_url)
+    add("github_url", profile.github_url)
+    add("portfolio_url", profile.portfolio_url)
     for index, role in enumerate(profile.roles):
         prefix = f"roles[{index}]"
         add(f"{prefix}.title", role.title)
@@ -212,7 +240,29 @@ def _profile_facts(profile: ProfileExtract) -> dict[str, str]:
         add(f"education[{index}]", item)
     for index, item in enumerate(profile.languages):
         add(f"languages[{index}]", item)
+    for index, item in enumerate(profile.projects):
+        add(f"projects[{index}]", item)
+    for index, item in enumerate(profile.certifications):
+        add(f"certifications[{index}]", item)
+    for index, item in enumerate(profile.awards):
+        add(f"awards[{index}]", item)
+    for index, item in enumerate(profile.publications):
+        add(f"publications[{index}]", item)
     return facts
+
+
+def _set_contact_claims(document: CvDocument, profile: ProfileExtract) -> None:
+    document.email = _contact_claim(profile.email, "email")
+    document.phone = _contact_claim(profile.phone, "phone")
+    document.linkedin_url = _contact_claim(profile.linkedin_url, "linkedin_url")
+    document.github_url = _contact_claim(profile.github_url, "github_url")
+    document.portfolio_url = _contact_claim(profile.portfolio_url, "portfolio_url")
+
+
+def _contact_claim(item: EvidenceText | None, path: str) -> CvClaim | None:
+    if item is None:
+        return None
+    return CvClaim(text=item.value, source_paths=[path])
 
 
 def set_claim_origins(document: CvDocument, profile: ProfileExtract) -> None:
@@ -236,6 +286,11 @@ def _profile_fact_origins(profile: ProfileExtract) -> dict[str, str]:
 
     add("full_name", profile.full_name)
     add("location", profile.location)
+    add("email", profile.email)
+    add("phone", profile.phone)
+    add("linkedin_url", profile.linkedin_url)
+    add("github_url", profile.github_url)
+    add("portfolio_url", profile.portfolio_url)
     for index, role in enumerate(profile.roles):
         prefix = f"roles[{index}]"
         add(f"{prefix}.title", role.title)
@@ -250,18 +305,39 @@ def _profile_fact_origins(profile: ProfileExtract) -> dict[str, str]:
         add(f"education[{index}]", item)
     for index, item in enumerate(profile.languages):
         add(f"languages[{index}]", item)
+    for index, item in enumerate(profile.projects):
+        add(f"projects[{index}]", item)
+    for index, item in enumerate(profile.certifications):
+        add(f"certifications[{index}]", item)
+    for index, item in enumerate(profile.awards):
+        add(f"awards[{index}]", item)
+    for index, item in enumerate(profile.publications):
+        add(f"publications[{index}]", item)
     return origins
 
 
 def _document_claims(document: CvDocument) -> list[CvClaim]:
     claims = [document.full_name]
-    if document.location:
-        claims.append(document.location)
-    if document.summary:
-        claims.append(document.summary)
+    claims.extend(
+        claim
+        for claim in (
+            document.location,
+            document.summary,
+            document.email,
+            document.phone,
+            document.linkedin_url,
+            document.github_url,
+            document.portfolio_url,
+        )
+        if claim is not None
+    )
     claims.extend(document.skills)
     claims.extend(document.education)
     claims.extend(document.languages)
+    claims.extend(document.projects)
+    claims.extend(document.certifications)
+    claims.extend(document.awards)
+    claims.extend(document.publications)
     for experience in document.experience:
         claims.extend((experience.title, experience.company))
         if experience.start_date:
@@ -309,6 +385,19 @@ def _plain_profile(profile: ProfileExtract) -> str:
         lines.append(profile.full_name.value)
     if profile.location:
         lines.append(profile.location.value)
+    contact = [
+        item.value
+        for item in (
+            profile.email,
+            profile.phone,
+            profile.linkedin_url,
+            profile.github_url,
+            profile.portfolio_url,
+        )
+        if item is not None
+    ]
+    if contact:
+        lines.append("Contact: " + " · ".join(contact))
     for role in profile.roles:
         lines.append(f"{role.title.value} — {role.company.value}")
         for bullet in role.bullets:
@@ -320,6 +409,16 @@ def _plain_profile(profile: ProfileExtract) -> str:
             lines.append("Source: user-confirmed (not in uploaded CV)")
     if profile.skills:
         lines.append("Skills: " + ", ".join(item.value for item in profile.skills))
+    for title, items in (
+        ("Projects", profile.projects),
+        ("Certifications", profile.certifications),
+        ("Awards", profile.awards),
+        ("Publications", profile.publications),
+        ("Education", profile.education),
+        ("Languages", profile.languages),
+    ):
+        if items:
+            lines.append(f"{title}: " + "; ".join(item.value for item in items))
     return "\n".join(lines) + "\n"
 
 
@@ -327,6 +426,19 @@ def _plain_document(document: CvDocument) -> str:
     lines = [document.full_name.text]
     if document.location:
         lines.append(document.location.text)
+    contact = [
+        claim.text
+        for claim in (
+            document.email,
+            document.phone,
+            document.linkedin_url,
+            document.github_url,
+            document.portfolio_url,
+        )
+        if claim is not None
+    ]
+    if contact:
+        lines.append("Contact: " + " · ".join(contact))
     if document.summary:
         lines.extend(("Summary", document.summary.text))
     if document.skills:
@@ -348,4 +460,12 @@ def _plain_document(document: CvDocument) -> str:
         lines.append("Education: " + "; ".join(item.text for item in document.education))
     if document.languages:
         lines.append("Languages: " + ", ".join(item.text for item in document.languages))
+    for title, items in (
+        ("Projects", document.projects),
+        ("Certifications", document.certifications),
+        ("Awards", document.awards),
+        ("Publications", document.publications),
+    ):
+        if items:
+            lines.append(f"{title}: " + "; ".join(item.text for item in items))
     return "\n".join(lines) + "\n"

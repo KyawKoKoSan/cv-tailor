@@ -294,6 +294,14 @@ def _profile_facts(profile: ProfileExtract) -> list[_Fact]:
         add(f"education[{index}]", item)
     for index, item in enumerate(profile.languages):
         add(f"languages[{index}]", item)
+    for index, item in enumerate(profile.projects):
+        add(f"projects[{index}]", item)
+    for index, item in enumerate(profile.certifications):
+        add(f"certifications[{index}]", item)
+    for index, item in enumerate(profile.awards):
+        add(f"awards[{index}]", item)
+    for index, item in enumerate(profile.publications):
+        add(f"publications[{index}]", item)
     return facts
 
 

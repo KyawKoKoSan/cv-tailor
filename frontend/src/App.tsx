@@ -41,6 +41,7 @@ import './App.css'
 
 type View = 'overview' | 'profile' | 'jobs' | 'applications'
 type SavedJob = { id: string; title: string; company: string }
+type CvCollectionKey = 'skills' | 'education' | 'languages' | 'projects' | 'certifications' | 'awards' | 'publications'
 
 const PROFILE_KEY = 'cv-tailor.profile-id'
 const PROFILE_PENDING_EXTRACTION_KEY = 'cv-tailor.profile-pending-extraction-id'
@@ -783,7 +784,7 @@ function ProfileReview({
   const [newDescription, setNewDescription] = useState('')
   const [experienceError, setExperienceError] = useState('')
 
-  function setField<K extends 'full_name' | 'location'>(key: K, value: EvidenceText | null) {
+  function setField<K extends 'full_name' | 'location' | 'email' | 'phone' | 'linkedin_url' | 'github_url' | 'portfolio_url'>(key: K, value: EvidenceText | null) {
     onChange({ ...profile, [key]: value })
   }
   function setRole(index: number, updated: Role) {
@@ -791,12 +792,6 @@ function ProfileReview({
   }
   function removeRole(index: number) {
     onChange({ ...profile, roles: profile.roles.filter((_, roleIndex) => roleIndex !== index) })
-  }
-  function setCollection(key: 'skills' | 'education' | 'languages', index: number, value: EvidenceText | null) {
-    const values = [...profile[key]]
-    if (value) values[index] = value
-    else values.splice(index, 1)
-    onChange({ ...profile, [key]: values })
   }
   function addExperience(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -824,7 +819,32 @@ function ProfileReview({
     setNewEndDate('')
     setNewDescription('')
   }
-  const evidenceCount = profile.roles.reduce((sum, role) => sum + role.bullets.length + 2, 0) + profile.skills.length
+  const profileCollections = [
+    profile.skills,
+    profile.education,
+    profile.languages,
+    profile.projects,
+    profile.certifications,
+    profile.awards,
+    profile.publications,
+  ]
+  const roleEvidenceCount = profile.roles.reduce((sum, role) => sum + [
+    role.title,
+    role.company,
+    role.start_date,
+    role.end_date,
+  ].filter(Boolean).length + role.bullets.length, 0)
+  const contactEvidenceCount = [
+    profile.full_name,
+    profile.location,
+    profile.email,
+    profile.phone,
+    profile.linkedin_url,
+    profile.github_url,
+    profile.portfolio_url,
+  ].filter(Boolean).length
+  const evidenceCount = roleEvidenceCount + contactEvidenceCount
+    + profileCollections.reduce((sum, items) => sum + items.length, 0)
   return (
     <div className="review-section">
       <div className="review-heading">
@@ -834,6 +854,13 @@ function ProfileReview({
       <div className="review-grid">
         <EvidenceInput label="Full name" value={profile.full_name} onChange={(value) => setField('full_name', value)} disabled={confirmed} />
         <EvidenceInput label="Location" value={profile.location} onChange={(value) => setField('location', value)} disabled={confirmed} />
+      </div>
+      <div className="review-grid contact-fields">
+        <EvidenceInput label="Email" value={profile.email} onChange={(value) => setField('email', value)} disabled={confirmed} />
+        <EvidenceInput label="Phone" value={profile.phone} onChange={(value) => setField('phone', value)} disabled={confirmed} />
+        <EvidenceInput label="LinkedIn URL" value={profile.linkedin_url} onChange={(value) => setField('linkedin_url', value)} disabled={confirmed} />
+        <EvidenceInput label="GitHub URL" value={profile.github_url} onChange={(value) => setField('github_url', value)} disabled={confirmed} />
+        <EvidenceInput label="Portfolio / website" value={profile.portfolio_url} onChange={(value) => setField('portfolio_url', value)} disabled={confirmed} />
       </div>
       <div className="review-subsection">
         <div className="subsection-title"><h4>Experience</h4><span>{profile.roles.length} roles</span></div>
@@ -875,19 +902,100 @@ function ProfileReview({
           <button type="submit" className="button button-outline button-small" disabled={Boolean(busy)}><Plus size={14} /> Add user-confirmed experience</button>
         </form>
       </div>
-      <div className="review-subsection">
-        <div className="subsection-title"><h4>Skills</h4><span>{profile.skills.length} extracted</span></div>
-        <div className="chip-editor">{profile.skills.map((skill, index) => (
-          <EvidenceInput key={`skill-${index}`} label={`Skill ${index + 1}`} value={skill} onChange={(value) => setCollection('skills', index, value)} disabled={confirmed} compact />
-        ))}</div>
+      <EvidenceCollectionEditor
+        label="Skills"
+        itemLabel="Skill"
+        items={profile.skills}
+        confirmed={confirmed}
+        busy={busy}
+        compact
+        onChange={(items) => onChange({ ...profile, skills: items })}
+      />
+      <div className="review-grid">
+        <EvidenceCollectionEditor label="Education" itemLabel="Education entry" items={profile.education} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, education: items })} />
+        <EvidenceCollectionEditor label="Languages" itemLabel="Language" items={profile.languages} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, languages: items })} />
       </div>
-      {(profile.education.length > 0 || profile.languages.length > 0) && (
-        <div className="review-grid">
-          {profile.education.length > 0 && <div className="review-subsection"><div className="subsection-title"><h4>Education</h4></div>{profile.education.map((item, index) => <EvidenceInput key={`education-${index}`} label={`Entry ${index + 1}`} value={item} onChange={(value) => setCollection('education', index, value)} disabled={confirmed} />)}</div>}
-          {profile.languages.length > 0 && <div className="review-subsection"><div className="subsection-title"><h4>Languages</h4></div>{profile.languages.map((item, index) => <EvidenceInput key={`language-${index}`} label={`Language ${index + 1}`} value={item} onChange={(value) => setCollection('languages', index, value)} disabled={confirmed} />)}</div>}
-        </div>
-      )}
+      <EvidenceCollectionEditor label="Projects" itemLabel="Project" items={profile.projects} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, projects: items })} />
+      <div className="review-grid">
+        <EvidenceCollectionEditor label="Certifications" itemLabel="Certification" items={profile.certifications} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, certifications: items })} />
+        <EvidenceCollectionEditor label="Awards" itemLabel="Award" items={profile.awards} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, awards: items })} />
+      </div>
+      <EvidenceCollectionEditor label="Publications" itemLabel="Publication" items={profile.publications} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, publications: items })} />
       <div className="evidence-footnote"><FileCheck2 size={14} /> {evidenceCount} evidence-backed details · Quotes help you verify, but do not prove a claim is true.</div>
+    </div>
+  )
+}
+
+function EvidenceCollectionEditor({
+  label,
+  itemLabel,
+  items,
+  confirmed,
+  busy,
+  compact = false,
+  onChange,
+}: {
+  label: string
+  itemLabel: string
+  items: EvidenceText[]
+  confirmed: boolean
+  busy: string
+  compact?: boolean
+  onChange: (items: EvidenceText[]) => void
+}) {
+  const [newValue, setNewValue] = useState('')
+  const [error, setError] = useState('')
+
+  function updateItem(index: number, value: EvidenceText | null) {
+    const updated = [...items]
+    if (value) updated[index] = value
+    else updated.splice(index, 1)
+    onChange(updated)
+  }
+
+  function addItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!newValue.trim()) {
+      setError(`Enter a ${itemLabel.toLowerCase()} before adding it.`)
+      return
+    }
+    const value = newValue.trim()
+    onChange([...items, {
+      value,
+      evidence: { quote: value, page: null, source: 'user_confirmed' },
+    }])
+    setNewValue('')
+    setError('')
+  }
+
+  return (
+    <div className="review-subsection">
+      <div className="subsection-title"><h4>{label}</h4><span>{items.length} entries</span></div>
+      {items.length > 0
+        ? <div className={compact ? 'chip-editor' : 'evidence-list'}>
+            {items.map((item, index) => (
+              <EvidenceInput
+                key={`${label.toLowerCase()}-${index}`}
+                label={`${itemLabel} ${index + 1}`}
+                value={item}
+                onChange={(value) => updateItem(index, value)}
+                disabled={confirmed}
+                compact={compact}
+                multiline={!compact}
+              />
+            ))}
+          </div>
+        : <p className="empty-hint">No {label.toLowerCase()} added yet.</p>}
+      <form className="add-profile-item-form" onSubmit={addItem}>
+        <label className="evidence-field">
+          <span className="field-label">Add {itemLabel.toLowerCase()}</span>
+          {compact
+            ? <input maxLength={300} value={newValue} disabled={Boolean(busy)} onChange={(event) => { setNewValue(event.target.value); setError('') }} />
+            : <textarea maxLength={300} rows={2} value={newValue} disabled={Boolean(busy)} onChange={(event) => { setNewValue(event.target.value); setError('') }} />}
+        </label>
+        {error && <p className="experience-form-error" role="alert">{error}</p>}
+        <button type="submit" className="button button-outline button-small" disabled={Boolean(busy)}><Plus size={14} /> Add {itemLabel.toLowerCase()}</button>
+      </form>
     </div>
   )
 }
@@ -924,8 +1032,8 @@ function EvidenceInput({
     <label className={`evidence-field${compact ? ' compact-field' : ''}`}>
       <span className="field-label">{label}</span>
       {multiline
-        ? <textarea value={value?.value ?? ''} disabled={disabled} rows={2} onChange={(event) => update(event.target.value)} />
-        : <input value={value?.value ?? ''} disabled={disabled} onChange={(event) => update(event.target.value)} />}
+        ? <textarea maxLength={300} value={value?.value ?? ''} disabled={disabled} rows={2} onChange={(event) => update(event.target.value)} />
+        : <input maxLength={300} value={value?.value ?? ''} disabled={disabled} onChange={(event) => update(event.target.value)} />}
       {value?.evidence.quote && <span className="evidence-quote"><span>{evidenceSourceLabel(value.evidence.source)}</span> “{value.evidence.quote}”{value.evidence.page ? ` · p. ${value.evidence.page}` : ''}</span>}
     </label>
   )
@@ -1213,7 +1321,7 @@ function CvEditor({
 }) {
   const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit')
   const document = draft.document
-  function updateClaim(key: 'full_name' | 'location' | 'summary', value: string) {
+  function updateClaim(key: 'full_name' | 'location' | 'summary' | 'email' | 'phone' | 'linkedin_url' | 'github_url' | 'portfolio_url', value: string) {
     const existing = document[key]
     if (!existing && value) return
     const nextClaim = value && existing ? {
@@ -1223,11 +1331,11 @@ function CvEditor({
     } : null
     onChange({ ...document, [key]: key === 'full_name' ? nextClaim ?? document.full_name : nextClaim })
   }
-  function updateSkill(index: number, text: string) {
-    const skills = [...document.skills]
-    if (!text.trim()) skills.splice(index, 1)
-    else skills[index] = { ...skills[index], text }
-    onChange({ ...document, skills })
+  function updateCollection(key: CvCollectionKey, index: number, text: string) {
+    const values = [...document[key]]
+    if (!text.trim()) values.splice(index, 1)
+    else values[index] = { ...values[index], text }
+    onChange({ ...document, [key]: values })
   }
   function updateExperience(index: number, key: 'title' | 'company', text: string) {
     const experience = [...document.experience]
@@ -1266,9 +1374,16 @@ function CvEditor({
             <label className="evidence-field"><span className="field-label">Name</span><input value={document.full_name.text} onChange={(event) => updateClaim('full_name', event.target.value)} /></label>
             <label className="evidence-field"><span className="field-label">Location</span><input value={document.location?.text ?? ''} disabled={!document.location} placeholder={!document.location ? 'No source-backed location' : undefined} onChange={(event) => updateClaim('location', event.target.value)} /></label>
           </div>
+          <div className="cv-edit-row">
+            <label className="evidence-field"><span className="field-label">Email</span><input value={document.email?.text ?? ''} disabled={!document.email} onChange={(event) => updateClaim('email', event.target.value)} /></label>
+            <label className="evidence-field"><span className="field-label">Phone</span><input value={document.phone?.text ?? ''} disabled={!document.phone} onChange={(event) => updateClaim('phone', event.target.value)} /></label>
+            <label className="evidence-field"><span className="field-label">LinkedIn URL</span><input value={document.linkedin_url?.text ?? ''} disabled={!document.linkedin_url} onChange={(event) => updateClaim('linkedin_url', event.target.value)} /></label>
+            <label className="evidence-field"><span className="field-label">GitHub URL</span><input value={document.github_url?.text ?? ''} disabled={!document.github_url} onChange={(event) => updateClaim('github_url', event.target.value)} /></label>
+            <label className="evidence-field"><span className="field-label">Portfolio / website</span><input value={document.portfolio_url?.text ?? ''} disabled={!document.portfolio_url} onChange={(event) => updateClaim('portfolio_url', event.target.value)} /></label>
+          </div>
           <label className="evidence-field"><span className="field-label">Professional summary</span><textarea rows={3} value={document.summary?.text ?? ''} disabled={!document.summary} placeholder={!document.summary ? 'No source-backed summary in this draft' : undefined} onChange={(event) => updateClaim('summary', event.target.value)} /></label>
           <div className="subsection-title"><h4>Skills</h4><span>Edit text without adding unsupported claims</span></div>
-          <div className="cv-skill-editor">{document.skills.map((skill, index) => <input key={`cv-skill-${index}`} aria-label={`Skill ${index + 1}`} value={skill.text} onChange={(event) => updateSkill(index, event.target.value)} />)}</div>
+          <div className="cv-skill-editor">{document.skills.map((skill, index) => <input key={`cv-skill-${index}`} aria-label={`Skill ${index + 1}`} value={skill.text} onChange={(event) => updateCollection('skills', index, event.target.value)} />)}</div>
           <div className="subsection-title"><h4>Experience</h4><span>{document.experience.length} roles</span></div>
           {document.experience.map((experience, index) => (
             <div className="cv-role-edit" key={`cv-role-${index}`}>
@@ -1278,6 +1393,24 @@ function CvEditor({
                 <label className="evidence-field"><span className="field-label">Company</span><input value={experience.company.text} onChange={(event) => updateExperience(index, 'company', event.target.value)} /></label>
               </div>
               <label className="evidence-field"><span className="field-label">Achievements · one per line</span><textarea rows={Math.min(6, Math.max(2, experience.bullets.length))} value={experience.bullets.map((bullet) => bullet.text).join('\n')} onChange={(event) => updateBullets(index, event.target.value)} /></label>
+            </div>
+          ))}
+          {([
+            ['Projects', 'Project', 'projects'],
+            ['Certifications', 'Certification', 'certifications'],
+            ['Awards', 'Award', 'awards'],
+            ['Publications', 'Publication', 'publications'],
+            ['Education', 'Education entry', 'education'],
+            ['Languages', 'Language', 'languages'],
+          ] as const).map(([label, itemLabel, key]) => document[key].length > 0 && (
+            <div className="cv-document-list" key={`cv-list-${key}`}>
+              <div className="subsection-title"><h4>{label}</h4><span>Edit only source-backed entries</span></div>
+              {document[key].map((item, index) => (
+                <label className="evidence-field" key={`${key}-${index}`}>
+                  <span className="field-label">{itemLabel} {index + 1}</span>
+                  <textarea rows={2} value={item.text} onChange={(event) => updateCollection(key, index, event.target.value)} />
+                </label>
+              ))}
             </div>
           ))}
           {draft.claim_violations.length > 0 && <div className="alert alert-error">{draft.claim_violations.map((violation) => violation.message).join(' ')}</div>}
@@ -1301,9 +1434,20 @@ function CvEditor({
 }
 
 function CvPreview({ document }: { document: CvDocument }) {
+  const contactDetails = [
+    document.email?.text,
+    document.phone?.text,
+    document.linkedin_url?.text,
+    document.github_url?.text,
+    document.portfolio_url?.text,
+  ].filter((value): value is string => Boolean(value))
   return (
     <article className="cv-paper-preview">
-      <header><h2>{document.full_name.text}</h2>{document.location && <span>{document.location.text}</span>}</header>
+      <header>
+        <h2>{document.full_name.text}</h2>
+        {document.location && <span>{document.location.text}</span>}
+        {contactDetails.length > 0 && <div className="cv-contact-line">{contactDetails.join(' · ')}</div>}
+      </header>
       {document.summary && <section><h3>Profile</h3><p>{document.summary.text}</p></section>}
       {document.skills.length > 0 && <section><h3>Core skills</h3><p>{document.skills.map((skill) => skill.text).join(' · ')}</p></section>}
       {document.experience.map((experience, index) => (
@@ -1313,6 +1457,10 @@ function CvPreview({ document }: { document: CvDocument }) {
           <ul>{experience.bullets.map((bullet, bulletIndex) => <li key={`preview-bullet-${bulletIndex}`}>{bullet.text}</li>)}</ul>
         </section>
       ))}
+      {document.projects.length > 0 && <section><h3>Projects</h3><ul>{document.projects.map((item, index) => <li key={`project-${index}`}>{item.text}</li>)}</ul></section>}
+      {document.certifications.length > 0 && <section><h3>Certifications</h3><ul>{document.certifications.map((item, index) => <li key={`certification-${index}`}>{item.text}</li>)}</ul></section>}
+      {document.awards.length > 0 && <section><h3>Awards</h3><ul>{document.awards.map((item, index) => <li key={`award-${index}`}>{item.text}</li>)}</ul></section>}
+      {document.publications.length > 0 && <section><h3>Publications</h3><ul>{document.publications.map((item, index) => <li key={`publication-${index}`}>{item.text}</li>)}</ul></section>}
       {document.education.length > 0 && <section><h3>Education</h3><ul>{document.education.map((item, index) => <li key={`edu-${index}`}>{item.text}</li>)}</ul></section>}
       {document.languages.length > 0 && <section><h3>Languages</h3><p>{document.languages.map((item) => item.text).join(' · ')}</p></section>}
     </article>

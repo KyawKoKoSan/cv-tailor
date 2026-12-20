@@ -51,10 +51,19 @@ class ProfileExtract(BaseModel):
 
     full_name: EvidenceText | None
     location: EvidenceText | None
+    email: EvidenceText | None = None
+    phone: EvidenceText | None = None
+    linkedin_url: EvidenceText | None = None
+    github_url: EvidenceText | None = None
+    portfolio_url: EvidenceText | None = None
     roles: list[RoleExtract] = Field(max_length=15)
     skills: list[EvidenceText] = Field(max_length=40)
     education: list[EvidenceText] = Field(max_length=6)
     languages: list[EvidenceText] = Field(max_length=12)
+    projects: list[EvidenceText] = Field(default_factory=list[EvidenceText], max_length=20)
+    certifications: list[EvidenceText] = Field(default_factory=list[EvidenceText], max_length=20)
+    awards: list[EvidenceText] = Field(default_factory=list[EvidenceText], max_length=20)
+    publications: list[EvidenceText] = Field(default_factory=list[EvidenceText], max_length=20)
 
 
 class EvidenceCheck(BaseModel):

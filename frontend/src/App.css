@@ -1350,6 +1350,20 @@
   justify-self: start;
 }
 
+.add-profile-item-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.add-profile-item-form > button {
+  justify-self: start;
+}
+
+.add-profile-item-form .experience-form-error {
+  color: #963c2b;
+}
+
 .review-subsection {
   margin-top: 18px;
 }
@@ -2104,6 +2118,12 @@
   margin-bottom: 1px;
 }
 
+.cv-document-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 15px;
+}
+
 .cv-paper-preview {
   width: min(500px, 100%);
   min-height: 400px;
@@ -2130,6 +2150,12 @@
 .cv-paper-preview header span {
   color: #69756e;
   font-size: 9px;
+}
+
+.cv-paper-preview .cv-contact-line {
+  margin-top: 4px;
+  color: #69756e;
+  font-size: 8px;
 }
 
 .cv-paper-preview section {

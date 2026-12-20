@@ -88,7 +88,11 @@ Confirmation creates a new SQLite version and preserves earlier versions. A prof
 unconfirmed draft until the user confirms it; later matching features must use confirmed versions
 only. In the app, you can add experience that was not in the uploaded CV; those details are marked
 as user-confirmed, remain traceable through matching and CV claims, and are included in export
-metadata. `DATABASE_URL` defaults to `sqlite:///./data/cv-tailor.db`.
+metadata. The profile also supports contact details, projects, certifications, awards, and
+publications. These additional career facts remain evidence-linked and can be edited in the profile
+review and tailored CV; contact details are excluded from matching and the CV drafting prompt, then
+copied directly from the confirmed profile into the CV. `DATABASE_URL` defaults to
+`sqlite:///./data/cv-tailor.db`.
 
 ## Phase 5: paste and extract a job
 

@@ -32,10 +32,19 @@ class CvDocument(BaseModel):
     full_name: CvClaim
     location: CvClaim | None = None
     summary: CvClaim | None = None
+    email: CvClaim | None = None
+    phone: CvClaim | None = None
+    linkedin_url: CvClaim | None = None
+    github_url: CvClaim | None = None
+    portfolio_url: CvClaim | None = None
     skills: list[CvClaim] = Field(max_length=40)
     experience: list[CvExperience] = Field(max_length=15)
     education: list[CvClaim] = Field(max_length=6)
     languages: list[CvClaim] = Field(max_length=12)
+    projects: list[CvClaim] = Field(default_factory=list[CvClaim], max_length=20)
+    certifications: list[CvClaim] = Field(default_factory=list[CvClaim], max_length=20)
+    awards: list[CvClaim] = Field(default_factory=list[CvClaim], max_length=20)
+    publications: list[CvClaim] = Field(default_factory=list[CvClaim], max_length=20)
 
 
 class DraftRequest(BaseModel):

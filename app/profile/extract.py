@@ -28,7 +28,7 @@ from app.profile.schemas import (
 )
 from app.profile.store import save_draft
 
-PROMPT_VERSION = "extract_profile_v2"
+PROMPT_VERSION = "extract_profile_v3"
 _PROMPT_PATH = ("prompts", f"{PROMPT_VERSION}.txt")
 
 
@@ -132,6 +132,11 @@ def _check_evidence(profile: ProfileExtract, source_text: str) -> list[EvidenceC
 
     add("full_name", profile.full_name)
     add("location", profile.location)
+    add("email", profile.email)
+    add("phone", profile.phone)
+    add("linkedin_url", profile.linkedin_url)
+    add("github_url", profile.github_url)
+    add("portfolio_url", profile.portfolio_url)
     for index, role in enumerate(profile.roles):
         prefix = f"roles[{index}]"
         add(f"{prefix}.title", role.title)
@@ -146,6 +151,14 @@ def _check_evidence(profile: ProfileExtract, source_text: str) -> list[EvidenceC
         add(f"education[{index}]", item)
     for index, item in enumerate(profile.languages):
         add(f"languages[{index}]", item)
+    for index, item in enumerate(profile.projects):
+        add(f"projects[{index}]", item)
+    for index, item in enumerate(profile.certifications):
+        add(f"certifications[{index}]", item)
+    for index, item in enumerate(profile.awards):
+        add(f"awards[{index}]", item)
+    for index, item in enumerate(profile.publications):
+        add(f"publications[{index}]", item)
     return checks
 
 
