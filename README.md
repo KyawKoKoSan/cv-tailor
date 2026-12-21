@@ -197,8 +197,14 @@ status with `PATCH /applications/<application_id>` and a body such as
 
 When marking an application `tailored`, attach its CV draft using `cv_draft_id`; optionally pass
 `cv_version` to associate an exact saved version. The linked CV must belong to the same profile
-and job. The application stores the match score and profile/job versions from creation, along with
+and job. A `tailored` request without a CV draft returns `422` before a match is calculated.
+The application stores the match score and profile/job versions from creation, along with
 the selected CV draft version.
+
+A second application for the same profile and job returns `409` while an earlier application for
+that role is active. A different saved job with the same title and company counts as the same role.
+Applications marked `skipped` or `rejected` are closed, so the same role can be tracked again
+afterward.
 
 ## Phase 10: background batch processing
 

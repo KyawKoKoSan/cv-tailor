@@ -12,8 +12,10 @@ from app.applications.schemas import (
     ApplicationUpdate,
 )
 from app.applications.store import (
+    DuplicateApplication,
     create_application,
     get_application,
+    has_active_duplicate,
     list_applications,
     update_application,
 )
@@ -31,7 +33,15 @@ from app.rewrite.store import get_draft
 router = APIRouter(prefix="/applications", tags=["Applications"])
 
 
-@router.post("", response_model=ApplicationResponse, status_code=201)
+@router.post(
+    "",
+    response_model=ApplicationResponse,
+    status_code=201,
+    responses={
+        409: {"description": "An active application already tracks this profile and role"},
+        422: {"description": "A tailored application is missing its CV, or the CV link is invalid"},
+    },
+)
 async def create_tracked_application(request: ApplicationCreate) -> ApplicationResponse:
     """Create an application from the latest confirmed profile/job match."""
     profile = get_latest_confirmed_profile(request.profile_id)
@@ -40,6 +50,24 @@ async def create_tracked_application(request: ApplicationCreate) -> ApplicationR
     job = get_latest_confirmed_job(request.job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="No reviewed job version was found.")
+
+    cv_draft_id, cv_version = _resolve_cv_link(
+        request.cv_draft_id,
+        request.cv_version,
+        request.profile_id,
+        request.job_id,
+        required=request.status == "tailored",
+    )
+    if has_active_duplicate(
+        profile_id=request.profile_id,
+        job_id=request.job_id,
+        job_version=job.version,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="An active application already tracks this profile and role.",
+        )
+
     try:
         if request.match_id is not None:
             match = require_current_match_record(
@@ -76,24 +104,20 @@ async def create_tracked_application(request: ApplicationCreate) -> ApplicationR
             detail="The model provider request failed. Check the provider configuration and retry.",
         ) from exc
 
-    cv_draft_id, cv_version = _resolve_cv_link(
-        request.cv_draft_id,
-        request.cv_version,
-        request.profile_id,
-        request.job_id,
-        required=request.status == "tailored",
-    )
-    return create_application(
-        profile_id=request.profile_id,
-        profile_version=profile.version,
-        job_id=request.job_id,
-        job_version=job.version,
-        status=request.status,
-        match=match,
-        cv_draft_id=cv_draft_id,
-        cv_version=cv_version,
-        note=request.note,
-    )
+    try:
+        return create_application(
+            profile_id=request.profile_id,
+            profile_version=profile.version,
+            job_id=request.job_id,
+            job_version=job.version,
+            status=request.status,
+            match=match,
+            cv_draft_id=cv_draft_id,
+            cv_version=cv_version,
+            note=request.note,
+        )
+    except DuplicateApplication as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("", response_model=ApplicationListResponse)
@@ -124,6 +148,7 @@ async def read_application(application_id: str) -> ApplicationResponse:
     response_model=ApplicationResponse,
     responses={
         404: {"description": "Application or linked CV draft was not found"},
+        409: {"description": "Reopening this application would duplicate an active application"},
         422: {"description": "Invalid CV association or status transition data"},
     },
 )
@@ -168,15 +193,18 @@ async def edit_application(
             status_code=422,
             detail="A tailored application must be linked to a CV draft.",
         )
-    application = update_application(
-        application_id,
-        status=update.status,
-        cv_draft_id=cv_draft_id,
-        cv_version=cv_version,
-        update_cv=update_cv,
-        note=update.note,
-        update_note="note" in supplied,
-    )
+    try:
+        application = update_application(
+            application_id,
+            status=update.status,
+            cv_draft_id=cv_draft_id,
+            cv_version=cv_version,
+            update_cv=update_cv,
+            note=update.note,
+            update_note="note" in supplied,
+        )
+    except DuplicateApplication as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found.")
     return application

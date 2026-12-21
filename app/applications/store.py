@@ -7,15 +7,23 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime
 
+from pydantic import ValidationError
+
 from app.applications.schemas import (
     ApplicationResponse,
     ApplicationStatus,
     ApplicationStatusEvent,
 )
 from app.database import database_connection
+from app.jobs.schemas import JobExtract
 from app.match.schemas import MatchResponse
 
 _APPLICATION_ID = re.compile(r"[a-f0-9]{32}\Z")
+_CLOSED_STATUSES = ("skipped", "rejected")
+
+
+class DuplicateApplication(Exception):
+    """An active application already tracks this profile and role."""
 
 
 def create_application(
@@ -35,6 +43,15 @@ def create_application(
     with database_connection() as connection:
         _initialize(connection)
         connection.execute("BEGIN IMMEDIATE")
+        if _has_active_duplicate(
+            connection,
+            profile_id=profile_id,
+            job_id=job_id,
+            job_version=job_version,
+        ):
+            raise DuplicateApplication(
+                "An active application already tracks this profile and role."
+            )
         connection.execute(
             "INSERT INTO applications "
             "(application_id, profile_id, profile_version, job_id, job_version, status, "
@@ -115,6 +132,20 @@ def update_application(
             return None
         now = datetime.now(UTC)
         next_status = status or current["status"]
+        if (
+            current["status"] in _CLOSED_STATUSES
+            and next_status not in _CLOSED_STATUSES
+            and _has_active_duplicate(
+                connection,
+                profile_id=current["profile_id"],
+                job_id=current["job_id"],
+                job_version=current["job_version"],
+                exclude_application_id=application_id,
+            )
+        ):
+            raise DuplicateApplication(
+                "An active application already tracks this profile and role."
+            )
         next_cv_id = cv_draft_id if update_cv else current["cv_draft_id"]
         next_cv_version = cv_version if update_cv else current["cv_version"]
         next_note = note if update_note else current["note"]
@@ -138,6 +169,86 @@ def update_application(
             )
         row = _read_application(connection, application_id)
     return _to_response(row) if row is not None else None
+
+
+def has_active_duplicate(*, profile_id: str, job_id: str, job_version: int) -> bool:
+    """Return whether this profile already has an active application for the role."""
+    with database_connection() as connection:
+        _initialize(connection)
+        return _has_active_duplicate(
+            connection,
+            profile_id=profile_id,
+            job_id=job_id,
+            job_version=job_version,
+        )
+
+
+def _normalize(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.casefold().split())
+
+
+def _role_key(
+    connection: sqlite3.Connection,
+    job_id: str,
+    job_version: int,
+) -> tuple[str, str] | None:
+    table = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_versions'"
+    ).fetchone()
+    if table is None:
+        return None
+    row = connection.execute(
+        "SELECT job_json FROM job_versions WHERE job_id = ? AND version = ?",
+        (job_id, job_version),
+    ).fetchone()
+    if row is None:
+        row = connection.execute(
+            "SELECT job_json FROM job_versions WHERE job_id = ? AND confirmed = 1 "
+            "ORDER BY version DESC LIMIT 1",
+            (job_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        job = JobExtract.model_validate_json(row["job_json"])
+    except ValidationError:
+        return None
+    if job.title is None or job.company is None:
+        return None
+    title_value = _normalize(job.title.value)
+    company_value = _normalize(job.company.value)
+    if not title_value or not company_value:
+        return None
+    return title_value, company_value
+
+
+def _has_active_duplicate(
+    connection: sqlite3.Connection,
+    *,
+    profile_id: str,
+    job_id: str,
+    job_version: int,
+    exclude_application_id: str | None = None,
+) -> bool:
+    rows = connection.execute(
+        "SELECT application_id, job_id, job_version FROM applications "
+        "WHERE profile_id = ? AND status NOT IN (?, ?)",
+        (profile_id, *_CLOSED_STATUSES),
+    ).fetchall()
+    requested_role = _role_key(connection, job_id, job_version)
+    for row in rows:
+        if exclude_application_id is not None and row["application_id"] == exclude_application_id:
+            continue
+        if row["job_id"] == job_id:
+            return True
+        if requested_role is None:
+            continue
+        existing_role = _role_key(connection, row["job_id"], row["job_version"])
+        if existing_role == requested_role:
+            return True
+    return False
 
 
 def _read_application(connection: sqlite3.Connection, application_id: str) -> sqlite3.Row | None:
