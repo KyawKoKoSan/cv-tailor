@@ -37,8 +37,8 @@ def create_batch(
         connection.executemany(
             "INSERT INTO batch_items "
             "(item_id, batch_id, position, description, profile_id, job_id, status, "
-            "attempts, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)",
+            "attempts, planned_result_id, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)",
             [
                 (
                     uuid.uuid4().hex,
@@ -47,6 +47,7 @@ def create_batch(
                     item.description,
                     item.profile_id,
                     item.job_id,
+                    uuid.uuid4().hex,
                     now,
                     now,
                 )
@@ -83,7 +84,7 @@ def get_item(item_id: str) -> sqlite3.Row | None:
         _initialize(connection)
         return connection.execute(
             "SELECT item_id, batch_id, position, description, profile_id, job_id, status, "
-            "attempts FROM batch_items WHERE item_id = ?",
+            "attempts, planned_result_id, result_id FROM batch_items WHERE item_id = ?",
             (item_id,),
         ).fetchone()
 
@@ -300,6 +301,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
             attempts INTEGER NOT NULL DEFAULT 0,
             queue_job_id TEXT,
             result_id TEXT,
+            planned_result_id TEXT,
             error TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -307,6 +309,23 @@ def _initialize(connection: sqlite3.Connection) -> None:
         )
         """
     )
+    columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(batch_items)").fetchall()
+    }
+    if "planned_result_id" not in columns:
+        connection.execute("ALTER TABLE batch_items ADD COLUMN planned_result_id TEXT")
+    missing = connection.execute(
+        "SELECT 1 FROM batch_items WHERE planned_result_id IS NULL LIMIT 1"
+    ).fetchone()
+    if missing is not None:
+        connection.execute(
+            "UPDATE batch_items "
+            "SET planned_result_id = COALESCE(result_id, lower(hex(randomblob(16)))) "
+            "WHERE planned_result_id IS NULL"
+        )
+        connection.commit()
+    if "planned_result_id" not in columns:
+        connection.commit()
     connection.execute(
         "CREATE INDEX IF NOT EXISTS batch_items_batch_id_idx ON batch_items(batch_id, position)"
     )

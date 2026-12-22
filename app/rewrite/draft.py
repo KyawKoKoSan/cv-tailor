@@ -25,7 +25,7 @@ from app.rewrite.schemas import (
     CvDraftResponse,
     DraftRequest,
 )
-from app.rewrite.store import save_draft
+from app.rewrite.store import get_draft, save_draft
 from app.rewrite.verification import (
     document_claim_items,
     profile_evidence_by_path,
@@ -44,8 +44,14 @@ async def draft_cv(
     job: JobExtract,
     job_version: int,
     match: MatchResponse,
+    *,
+    draft_id: str | None = None,
 ) -> CvDraftResponse:
     """Generate a claim-linked CV from the selected, evidence-backed match."""
+    if draft_id is not None:
+        existing = get_draft(draft_id, version=1)
+        if existing is not None:
+            return existing
     messages = _messages(profile.profile, job, match)
     document: CvDocument | None = None
     violations: list[ClaimViolation] = []
@@ -84,7 +90,8 @@ async def draft_cv(
 
     set_claim_origins(document, profile.profile)
     claim_reviews = await verify_claims(document, profile.profile)
-    draft_id = uuid.uuid4().hex
+    if draft_id is None:
+        draft_id = uuid.uuid4().hex
     diff = build_diff(profile.profile, document)
     created_at = save_draft(
         draft_id=draft_id,
@@ -96,7 +103,11 @@ async def draft_cv(
         document=document,
         diff=diff,
         claim_reviews=claim_reviews,
+        reuse_existing=True,
     )
+    saved = get_draft(draft_id, version=1)
+    if saved is not None:
+        return saved
     return CvDraftResponse(
         draft_id=draft_id,
         version=1,

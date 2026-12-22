@@ -33,6 +33,7 @@ def save_job_version(
     prompt_version: str | None,
     model: str | None,
     evidence_checks: list[JobEvidenceCheck] | None,
+    reuse_existing: bool = False,
 ) -> datetime:
     """Append one version and return its creation time."""
     if _JOB_ID.fullmatch(job_id) is None:
@@ -45,6 +46,13 @@ def save_job_version(
     with database_connection() as connection:
         _initialize(connection)
         connection.execute("BEGIN IMMEDIATE")
+        if reuse_existing:
+            existing = connection.execute(
+                "SELECT created_at FROM job_versions WHERE job_id = ? ORDER BY version LIMIT 1",
+                (job_id,),
+            ).fetchone()
+            if existing is not None:
+                return datetime.fromisoformat(existing["created_at"])
         version = int(
             connection.execute(
                 "SELECT COALESCE(MAX(version), 0) + 1 AS next_version "

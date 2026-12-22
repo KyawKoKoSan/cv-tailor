@@ -31,11 +31,20 @@ def save_draft(
     document: CvDocument,
     diff: str,
     claim_reviews: list[ClaimReview] | None = None,
+    reuse_existing: bool = False,
 ) -> datetime:
     if _DRAFT_ID.fullmatch(draft_id) is None:
         raise ValueError("Invalid generated draft id.")
     with database_connection() as connection:
         _initialize(connection)
+        connection.execute("BEGIN IMMEDIATE")
+        if reuse_existing:
+            existing = connection.execute(
+                "SELECT created_at FROM cv_drafts WHERE draft_id = ? ORDER BY version LIMIT 1",
+                (draft_id,),
+            ).fetchone()
+            if existing is not None:
+                return datetime.fromisoformat(existing["created_at"])
         version = int(
             connection.execute(
                 "SELECT COALESCE(MAX(version), 0) + 1 AS next_version "

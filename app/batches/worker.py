@@ -21,11 +21,12 @@ from app.batches.store import (
 )
 from app.jobs.extract import extract_job
 from app.jobs.schemas import JobSubmission
-from app.jobs.store import get_latest_confirmed_job
+from app.jobs.store import get_job_history, get_latest_confirmed_job
 from app.match.service import evaluate_and_save_match
 from app.profile.store import get_latest_confirmed_profile
 from app.rewrite.draft import draft_cv
 from app.rewrite.schemas import DraftRequest
+from app.rewrite.store import get_draft
 
 
 async def process_batch_item(ctx: Context, *, item_id: str) -> None:
@@ -39,10 +40,11 @@ async def process_batch_item(ctx: Context, *, item_id: str) -> None:
     attempt = start_item(item_id)
     retry_limit = ctx["job"].retries if "job" in ctx else max_retries()
     try:
+        planned_result_id = item["planned_result_id"]
         if item["description"] is not None:
-            result_id = await _extract_job(item["description"])
+            result_id = await _extract_job(item["description"], planned_result_id)
         else:
-            result_id = await _draft_cv(item["profile_id"], item["job_id"])
+            result_id = await _draft_cv(item["profile_id"], item["job_id"], planned_result_id)
         finish_item(item["batch_id"], item_id, result_id=result_id)
     except (Exception, asyncio.CancelledError) as exc:
         fail_item(
@@ -54,12 +56,19 @@ async def process_batch_item(ctx: Context, *, item_id: str) -> None:
         raise
 
 
-async def _extract_job(description: str) -> str:
-    result = await extract_job(JobSubmission(description=description))
+async def _extract_job(description: str, planned_result_id: str) -> str:
+    if get_job_history(planned_result_id) is not None:
+        return planned_result_id
+    result = await extract_job(
+        JobSubmission(description=description),
+        job_id=planned_result_id,
+    )
     return result.job_id
 
 
-async def _draft_cv(profile_id: str, job_id: str) -> str:
+async def _draft_cv(profile_id: str, job_id: str, planned_result_id: str) -> str:
+    if get_draft(planned_result_id) is not None:
+        return planned_result_id
     profile = get_latest_confirmed_profile(profile_id)
     if profile is None:
         raise ValueError("No confirmed profile version was found.")
@@ -75,7 +84,14 @@ async def _draft_cv(profile_id: str, job_id: str) -> str:
         job=job.job,
     )
     request = DraftRequest(profile_id=profile_id, job_id=job_id, match_id=match.match_id)
-    result = await draft_cv(request, profile, job.job, job.version, match)
+    result = await draft_cv(
+        request,
+        profile,
+        job.job,
+        job.version,
+        match,
+        draft_id=planned_result_id,
+    )
     return result.draft_id
 
 
