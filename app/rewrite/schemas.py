@@ -96,6 +96,8 @@ class CvDraftResponse(BaseModel):
     claim_reviews: list[ClaimReview] = Field(default_factory=list[ClaimReview])
     claim_violations: list[ClaimViolation]
     diff: str
+    prompt_version: str | None = None
+    model: str | None = None
 
 
 class CvDraftVersionsResponse(BaseModel):

@@ -13,7 +13,7 @@ from app.match.service import (
     require_current_match_record,
 )
 from app.profile.store import get_confirmed_profile_version, get_latest_confirmed_profile
-from app.rewrite.draft import build_diff, draft_cv, set_claim_origins
+from app.rewrite.draft import build_diff, draft_cv, set_claim_origins, validate_claims
 from app.rewrite.export import export_docx, export_pdf
 from app.rewrite.schemas import (
     ClaimApprovalRequest,
@@ -139,12 +139,14 @@ async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
             status_code=404,
             detail="The confirmed profile version used by this draft was not found.",
         )
-    violations = validate_claim_sources(document, profile.profile)
+    violations = validate_claims(document, profile.profile)
     if violations:
         raise HTTPException(
             status_code=422,
             detail={
-                "message": "Edited CV contains source paths not found in the confirmed profile.",
+                "message": (
+                    "Edited CV contains claims that are not supported by the confirmed profile."
+                ),
                 "claim_violations": [item.model_dump() for item in violations],
             },
         )

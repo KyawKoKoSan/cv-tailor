@@ -30,7 +30,6 @@ from app.rewrite.verification import (
     document_claim_items,
     profile_evidence_by_path,
     profile_facts,
-    validate_claim_sources,
     verify_claims,
 )
 
@@ -63,7 +62,7 @@ async def draft_cv(
                 operation="cv_drafting",
             )
             _set_contact_claims(document, profile.profile)
-            violations = validate_claim_sources(document, profile.profile)
+            violations = validate_claims(document, profile.profile)
             if not violations:
                 break
         except ValidationError as exc:
@@ -104,6 +103,8 @@ async def draft_cv(
         diff=diff,
         claim_reviews=claim_reviews,
         reuse_existing=True,
+        prompt_version=PROMPT_VERSION,
+        model=llm.configured_model(),
     )
     saved = get_draft(draft_id, version=1)
     if saved is not None:
@@ -123,6 +124,8 @@ async def draft_cv(
         claim_reviews=claim_reviews,
         claim_violations=[],
         diff=diff,
+        prompt_version=PROMPT_VERSION,
+        model=llm.configured_model(),
     )
 
 
