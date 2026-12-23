@@ -38,7 +38,8 @@ async def process_batch_item(ctx: Context, *, item_id: str) -> None:
         return
 
     attempt = start_item(item_id)
-    retry_limit = ctx["job"].retries if "job" in ctx else max_retries()
+    # SAQ's limit is the total number of attempts, including the first run.
+    attempt_limit = ctx["job"].retries if "job" in ctx else max_retries() + 1
     try:
         planned_result_id = item["planned_result_id"]
         if item["description"] is not None:
@@ -50,7 +51,7 @@ async def process_batch_item(ctx: Context, *, item_id: str) -> None:
         fail_item(
             item["batch_id"],
             item_id,
-            final=attempt > retry_limit,
+            final=attempt >= attempt_limit,
             error=_public_error(exc),
         )
         raise

@@ -118,7 +118,8 @@ async def _submit_batch(
                     kwargs={"item_id": item.item_id},
                     key=item.item_id,
                     timeout=item_timeout_seconds(),
-                    retries=max_retries(),
+                    # SAQ counts the first run as one of its retries.
+                    retries=max_retries() + 1,
                     retry_backoff=True,
                 )
                 queued = await queue.enqueue(task)
