@@ -243,8 +243,10 @@ curl -X POST http://127.0.0.1:8000/batches/cv-drafts \
 
 Both submissions return a `batch_id` and per-item IDs. Poll `GET /batches/<batch_id>` to see
 queued, running, completed, and failed counts, plus each item's attempts and resulting `job_id` or
-`draft_id`. CV drafts still require a strong-fit or tailor match; an ineligible job is reported as a
-failed item without stopping the rest of the batch.
+`draft_id`. Each CV draft item calculates a fresh match first; as with single drafts, a low score or
+an eligibility warning does not block drafting. An item that fails, for example because the model
+provider is unavailable, is reported as failed without stopping the rest of the batch. A retried
+item reuses a job or draft it has already saved instead of creating a duplicate.
 
 Descriptions and profile/job references are stored in SQLite. SAQ receives only each batch item ID;
 it does not receive pasted job text or CV contents. Worker concurrency defaults to 3, each item has
