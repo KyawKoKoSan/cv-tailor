@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from app.database import database_connection
 from app.profile.intake import upload_root
+from app.profile.provenance import assign_sources
 from app.profile.schemas import (
     EvidenceCheck,
     ProfileExtract,
@@ -55,6 +56,17 @@ def confirm_profile(profile_id: str, profile: ProfileExtract) -> ProfileVersionR
             return None
         metadata = _ProfileMetadata.model_validate_json(latest["metadata_json"])
         metadata.evidence_checks = None
+        extracted = connection.execute(
+            "SELECT profile_json FROM profile_versions "
+            "WHERE profile_id = ? AND confirmed = 0 ORDER BY version DESC LIMIT 1",
+            (profile_id,),
+        ).fetchone()
+        profile = assign_sources(
+            profile,
+            ProfileExtract.model_validate_json(extracted["profile_json"])
+            if extracted is not None
+            else None,
+        )
         return _insert_version(connection, profile_id, profile, True, metadata)
 
 

@@ -72,7 +72,9 @@ PDF extraction sends the extracted text and rendered page images together so the
 the visual layout to associate fields. DOCX extraction sends its extracted text. The response is
 an unconfirmed draft saved in SQLite and beside the uploaded source as `profile_draft.json`;
 `evidence_checks` shows whether each quote appears in the extracted text and whether the
-extracted value appears in that quote. Those checks do not prove the claim is true.
+extracted value appears in that quote. `text_verified` is `null` when the quote comes from a PDF
+page without a text layer, such as a scan, because there is no text to check it against. Those
+checks do not prove the claim is true.
 
 Retrieve the draft and its full version history, then confirm user-reviewed fields by sending the
 edited profile object from that response:
@@ -88,7 +90,9 @@ Confirmation creates a new SQLite version and preserves earlier versions. A prof
 unconfirmed draft until the user confirms it; later matching features must use confirmed versions
 only. In the app, you can add experience that was not in the uploaded CV; those details are marked
 as user-confirmed, remain traceable through matching and CV claims, and are included in export
-metadata. The profile also supports contact details, projects, certifications, awards, and
+metadata. The server assigns these labels: values that match the latest extraction keep their
+stored CV evidence, and changed or added values become user-confirmed regardless of the `source`
+sent by the client. The profile also supports contact details, projects, certifications, awards, and
 publications. These additional career facts remain evidence-linked and can be edited in the profile
 review and tailored CV; contact details are excluded from matching and the CV drafting prompt, then
 copied directly from the confirmed profile into the CV. `DATABASE_URL` defaults to

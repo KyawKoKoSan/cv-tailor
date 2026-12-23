@@ -39,3 +39,16 @@ def extract_pdf_text(data: bytes) -> tuple[int, str]:
         return pages, "\n".join(parts).strip()
     finally:
         document.close()
+
+
+def pages_without_text(data: bytes) -> set[int]:
+    """Return the one-based numbers of pages that have no text layer, such as scans."""
+    try:
+        document = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:
+        raise IntakeError(400, "This file is not a readable PDF.") from exc
+    try:
+        has_text = [bool(str(page.get_text("text")).strip()) for page in document]
+        return {number for number, found in enumerate(has_text, start=1) if not found}
+    finally:
+        document.close()

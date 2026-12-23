@@ -71,7 +71,9 @@ class EvidenceCheck(BaseModel):
     value: str
     quote: str
     page: int | None
-    text_verified: bool
+    text_verified: bool | None = Field(
+        description="Null when the cited PDF page has no text layer to check the quote against."
+    )
     claim_verified: bool
 
 

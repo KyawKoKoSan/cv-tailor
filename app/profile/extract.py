@@ -20,6 +20,8 @@ from pydantic import ValidationError
 from app import llm
 from app.profile.intake import StoredProfileSource, load_profile_source, upload_root
 from app.profile.pdf_images import render_pdf_pages
+from app.profile.pdf_text import pages_without_text
+from app.profile.provenance import mark_as_extracted
 from app.profile.schemas import (
     EvidenceCheck,
     EvidenceText,
@@ -64,13 +66,15 @@ async def extract_profile(profile_id: str) -> ProfileExtractionResponse:
     if profile is None:
         raise llm.LLMOutputError("The model did not return a profile.")
 
+    profile = mark_as_extracted(profile)
+    image_only_pages = pages_without_text(source.data) if source.kind == "pdf" else set[int]()
     response = ProfileExtractionResponse(
         profile_id=profile_id,
         confirmed=False,
         prompt_version=PROMPT_VERSION,
         model=llm.configured_model(),
         profile=profile,
-        evidence_checks=_check_evidence(profile, source.text),
+        evidence_checks=_check_evidence(profile, source.text, image_only_pages),
     )
     _save_draft(profile_id, response)
     save_draft(response)
@@ -112,8 +116,20 @@ def _build_messages(source: StoredProfileSource, prompt: str) -> list[ChatComple
     return [system_message, user_message]
 
 
-def _check_evidence(profile: ProfileExtract, source_text: str) -> list[EvidenceCheck]:
+def _check_evidence(
+    profile: ProfileExtract,
+    source_text: str,
+    image_only_pages: set[int],
+) -> list[EvidenceCheck]:
     checks: list[EvidenceCheck] = []
+    normalized_source = _normalize(source_text)
+
+    def text_verified(quote: str, page: int | None) -> bool | None:
+        if _normalize(quote) in normalized_source:
+            return True
+        if page in image_only_pages or (page is None and image_only_pages):
+            return None
+        return False
 
     def add(path: str, item: EvidenceText | None) -> None:
         if item is None:
@@ -125,7 +141,7 @@ def _check_evidence(profile: ProfileExtract, source_text: str) -> list[EvidenceC
                 value=item.value,
                 quote=quote,
                 page=item.evidence.page,
-                text_verified=_normalize(quote) in _normalize(source_text),
+                text_verified=text_verified(quote, item.evidence.page),
                 claim_verified=_normalize(item.value) in _normalize(quote),
             )
         )
