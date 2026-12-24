@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: Object.fromEntries(
-      ['/profile', '/jobs', '/matches', '/cv', '/applications', '/batches'].map((path) => [
+      ['/profile', '/jobs', '/matches', '/cv', '/applications', '/batches', '/usage', '/docs', '/redoc', '/openapi.json'].map((path) => [
         path,
         apiProxyTarget,
       ]),

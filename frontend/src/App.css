@@ -1583,6 +1583,10 @@
   font: inherit;
 }
 
+.saved-role:disabled {
+  cursor: default;
+}
+
 .saved-role:hover,
 .saved-role.selected {
   border-color: #b5d1c4;

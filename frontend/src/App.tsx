@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -98,7 +98,7 @@ function cvExperienceHasUserConfirmedDetails(experience: CvExperience): boolean 
     experience.start_date,
     experience.end_date,
     ...experience.bullets,
-  ].some((claim) => claim?.source_origin !== 'cv')
+  ].some((claim) => claim != null && claim.source_origin !== 'cv')
 }
 
 function App() {
@@ -121,6 +121,9 @@ function App() {
   const [notice, setNotice] = useState('')
   const [jobText, setJobText] = useState('')
   const [batchText, setBatchText] = useState('')
+  // Updated during render, so a response can tell whether the user has since moved on.
+  const currentRef = useRef({ profileId, activeJobId, draft, draftEdits, job })
+  const importedBatchJobs = useRef(new Set<string>())
 
   const currentJob = savedJobs.find((saved) => saved.id === activeJobId)
   const steps = useMemo(() => [
@@ -129,6 +132,19 @@ function App() {
     { key: 'match', label: 'Fit analysis', done: Boolean(match) },
     { key: 'draft', label: 'Tailored CV', done: Boolean(draft) },
   ], [profileConfirmed, jobConfirmed, match, draft])
+
+  useEffect(() => {
+    currentRef.current = { profileId, activeJobId, draft, draftEdits, job }
+  }, [profileId, activeJobId, draft, draftEdits, job])
+
+  useEffect(() => {
+    if (draftEdits === null) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [draftEdits])
 
   useEffect(() => {
     if (!profileId) return
@@ -142,7 +158,7 @@ function App() {
         setProfileConfirmed(current.confirmed)
       }
     }).catch((caught: unknown) => {
-      if (!active) return
+      if (!active || currentRef.current.profileId !== profileId) return
       setProfile(null)
       setProfileConfirmed(false)
       if (caught instanceof ApiError && caught.status === 404) {
@@ -179,7 +195,7 @@ function App() {
     if (!profileId || !activeJobId || !profileConfirmed || !jobConfirmed) return
     let active = true
     api.getMatchHistory(profileId, activeJobId).then((result) => {
-      if (active) {
+      if (active && currentRef.current.activeJobId === activeJobId) {
         setMatchHistory(result.matches)
         setMatch((current) => current ?? result.matches[0] ?? null)
       }
@@ -215,34 +231,38 @@ function App() {
   useEffect(() => {
     if (!batch?.batch_id || ['completed', 'failed', 'partial_failure'].includes(batch.status)) return
     const timer = window.setInterval(() => {
-      api.getBatch(batch.batch_id).then((next) => {
-        setBatch(next)
-        if (next.status === 'completed' || next.status === 'partial_failure') {
-          const newlySaved = next.items
-            .filter((item) => item.job_id && !savedJobs.some((saved) => saved.id === item.job_id))
-          newlySaved.forEach((item) => {
-            if (!item.job_id) return
-            api.getJob(item.job_id).then((history) => {
-              const extracted = history.versions.at(-1)?.job
-              if (!extracted) return
-              const saved: SavedJob = {
-                id: item.job_id!,
-                title: extracted.title?.value ?? 'Untitled role',
-                company: extracted.company?.value ?? 'Company not listed',
-              }
-              setSavedJobs((old) => {
-                if (old.some((entry) => entry.id === saved.id)) return old
-                const updated = [saved, ...old]
-                localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
-                return updated
-              })
-            }).catch((caught: unknown) => setError(`Could not load a completed batch role: ${errorMessage(caught)}`))
-          })
-        }
-      }).catch((caught: unknown) => setError(`Could not refresh batch progress: ${errorMessage(caught)}`))
+      api.getBatch(batch.batch_id).then(setBatch)
+        .catch((caught: unknown) => setError(`Could not refresh batch progress: ${errorMessage(caught)}`))
     }, 2500)
     return () => window.clearInterval(timer)
-  }, [batch, savedJobs])
+  }, [batch])
+
+  // Runs for restored batches too, including ones that finished while the page was closed.
+  useEffect(() => {
+    if (batch?.operation !== 'job_extraction') return
+    for (const item of batch.items) {
+      const jobId = item.job_id
+      if (item.status !== 'completed' || !jobId || importedBatchJobs.current.has(jobId)) continue
+      importedBatchJobs.current.add(jobId)
+      api.getJob(jobId).then((history) => {
+        const extracted = history.versions.at(-1)?.job
+        if (!extracted) return
+        setSavedJobs((old) => {
+          if (old.some((entry) => entry.id === jobId)) return old
+          const updated: SavedJob[] = [{
+            id: jobId,
+            title: extracted.title?.value ?? 'Untitled role',
+            company: extracted.company?.value ?? 'Company not listed',
+          }, ...old]
+          localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
+          return updated
+        })
+      }).catch((caught: unknown) => {
+        importedBatchJobs.current.delete(jobId)
+        setError(`Could not load a completed batch role: ${errorMessage(caught)}`)
+      })
+    }
+  }, [batch])
 
   function run(action: string, operation: () => Promise<void>) {
     setError('')
@@ -257,12 +277,20 @@ function App() {
     setDraftEdits(null)
   }
 
-  function saveJobs(jobs: SavedJob[]) {
-    setSavedJobs(jobs)
-    localStorage.setItem(JOBS_KEY, JSON.stringify(jobs))
+  /** Returns false when the user chose to keep unsaved CV edits. */
+  function confirmLeaveDraft(): boolean {
+    return currentRef.current.draftEdits === null
+      || window.confirm('Your CV has unsaved edits. Leave it and lose those edits?')
   }
 
-  function selectJob(jobId: string) {
+  /** Returns false when the user kept unsaved edits and the selection did not change. */
+  function selectJob(jobId: string): boolean {
+    if (jobId === currentRef.current.activeJobId) {
+      if (!currentRef.current.job) void reloadJob(jobId)
+      return true
+    }
+    if (!confirmLeaveDraft()) return false
+    currentRef.current = { ...currentRef.current, activeJobId: jobId, draft: null, draftEdits: null, job: null }
     setActiveJobId(jobId)
     localStorage.setItem(ACTIVE_JOB_KEY, jobId)
     setJob(null)
@@ -270,9 +298,25 @@ function App() {
     setMatch(null)
     setMatchHistory([])
     showDraft(null)
+    return true
+  }
+
+  async function reloadJob(jobId: string) {
+    try {
+      const history = await api.getJob(jobId)
+      const current = history.versions.at(-1)
+      if (!current || currentRef.current.activeJobId !== jobId) return
+      setJob(current.job)
+      setJobConfirmed(current.confirmed)
+    } catch {
+      if (currentRef.current.activeJobId === jobId) {
+        setError('Could not load the saved role. Try selecting it again or check that the API is running.')
+      }
+    }
   }
 
   async function uploadCv(file: File) {
+    if (!confirmLeaveDraft()) return
     const uploaded = await api.uploadProfile(file)
     localStorage.setItem(PROFILE_PENDING_EXTRACTION_KEY, uploaded.profile_id)
     setProfileId(uploaded.profile_id)
@@ -288,6 +332,7 @@ function App() {
   async function extractProfile() {
     if (!profileId) throw new Error('Upload a CV first.')
     const result = await api.extractProfile(profileId)
+    if (currentRef.current.profileId !== profileId) return
     localStorage.removeItem(PROFILE_PENDING_EXTRACTION_KEY)
     setProfile(result.profile)
     setProfileConfirmed(false)
@@ -296,7 +341,9 @@ function App() {
 
   async function confirmProfile() {
     if (!profileId || !profile) throw new Error('Extract a profile before confirming.')
+    if (!confirmLeaveDraft()) return
     const result = await api.confirmProfile(profileId, profile)
+    if (currentRef.current.profileId !== profileId) return
     setProfile(result.profile)
     setProfileConfirmed(true)
     setMatch(null)
@@ -306,6 +353,7 @@ function App() {
   }
 
   function changeProfile(updated: Profile) {
+    if (!confirmLeaveDraft()) return
     setProfile(updated)
     setProfileConfirmed(false)
     setMatch(null)
@@ -318,8 +366,15 @@ function App() {
     const title = result.job.title?.value ?? 'Untitled role'
     const company = result.job.company?.value ?? 'Company not listed'
     const saved = { id: result.job_id, title, company }
-    saveJobs([saved, ...savedJobs.filter((entry) => entry.id !== saved.id)])
-    selectJob(saved.id)
+    setSavedJobs((old) => {
+      const updated = [saved, ...old.filter((entry) => entry.id !== saved.id)]
+      localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
+      return updated
+    })
+    if (!selectJob(saved.id)) {
+      setNotice('Role extracted and saved. Your unsaved CV edits are still open.')
+      return
+    }
     setJob(result.job)
     setJobConfirmed(false)
     setNotice('Job details extracted. Review requirements and classifications before confirming.')
@@ -327,11 +382,14 @@ function App() {
 
   async function confirmJob() {
     if (!activeJobId || !job) throw new Error('Extract a job description first.')
-    const result = await api.confirmJob(activeJobId, job)
+    if (!confirmLeaveDraft()) return
+    const jobId = activeJobId
+    const result = await api.confirmJob(jobId, job)
+    if (currentRef.current.activeJobId !== jobId) return
     setJob(result.job)
     setJobConfirmed(true)
     setSavedJobs((old) => {
-      const updated = old.map((entry) => entry.id === activeJobId ? {
+      const updated = old.map((entry) => entry.id === jobId ? {
         ...entry,
         title: result.job.title?.value ?? entry.title,
         company: result.job.company?.value ?? entry.company,
@@ -347,7 +405,10 @@ function App() {
 
   async function calculateMatch() {
     if (!profileId || !activeJobId) throw new Error('Add a profile and target role first.')
-    const result = await api.match(profileId, activeJobId)
+    if (!confirmLeaveDraft()) return
+    const jobId = activeJobId
+    const result = await api.match(profileId, jobId)
+    if (currentRef.current.activeJobId !== jobId || currentRef.current.profileId !== profileId) return
     setMatch(result)
     setMatchHistory((old) => [result, ...old.filter((item) => item.match_id !== result.match_id)])
     showDraft(null)
@@ -359,7 +420,10 @@ function App() {
     if (!match?.match_id || match.stale) {
       throw new Error('Recalculate an up-to-date match before drafting a CV.')
     }
-    const result = await api.createDraft(profileId, activeJobId, match.match_id)
+    if (!confirmLeaveDraft()) return
+    const jobId = activeJobId
+    const result = await api.createDraft(profileId, jobId, match.match_id)
+    if (currentRef.current.activeJobId !== jobId || currentRef.current.profileId !== profileId) return
     showDraft(result)
     setNotice('Tailored CV draft created. Review every claim before using it.')
   }
@@ -369,6 +433,7 @@ function App() {
     const missing = requiredFieldError(document)
     if (missing) throw new Error(missing)
     const result = await api.saveDraft(draft.draft_id, withoutBlankClaims(document))
+    if (currentRef.current.draft?.draft_id !== draft.draft_id) return
     setDraft(result)
     // Keep anything typed while the save was in progress.
     setDraftEdits((current) => current === document ? null : current)
@@ -378,6 +443,7 @@ function App() {
   async function verifyDraft() {
     if (!draft) throw new Error('Create a draft first.')
     const result = await api.verifyDraft(draft.draft_id)
+    if (currentRef.current.draft?.draft_id !== draft.draft_id) return
     setDraft(result)
     setNotice(`Claims verified as version ${result.version}. Review every uncertain result.`)
   }
@@ -385,6 +451,7 @@ function App() {
   async function approveUncertainClaim(path: string) {
     if (!draft) throw new Error('Create a draft first.')
     const result = await api.approveUncertainClaim(draft.draft_id, path)
+    if (currentRef.current.draft?.draft_id !== draft.draft_id) return
     setDraft(result)
     setNotice(`Uncertain claim approved as version ${result.version}.`)
   }
@@ -400,7 +467,7 @@ function App() {
   }
 
   async function openLinkedDraft(application: Application) {
-    if (!application.cv_draft_id) return
+    if (!application.cv_draft_id || !confirmLeaveDraft()) return
     const draftId = application.cv_draft_id
     const linked = await api.getDraft(draftId)
     const [jobHistory, matchHistoryResult] = await Promise.all([
@@ -437,12 +504,16 @@ function App() {
     if (!profileId || !activeJobId) throw new Error('Add a confirmed profile and reviewed job first.')
     if (match?.stale) throw new Error('Recalculate the outdated match before tracking this opportunity.')
     const matchId = match?.match_id ?? draft?.match_id
+    // The save response can arrive before React re-renders with the new draft version.
+    const shown = currentRef.current
+    const versioned = shown.draft?.draft_id === draft?.draft_id ? shown.draft ?? draft : draft
+    if (shown.draftEdits) throw new Error('Save your CV edits before tracking this application.')
     const created = await api.createApplication({
       profile_id: profileId,
       job_id: activeJobId,
       ...(matchId ? { match_id: matchId } : {}),
-      status: draft ? 'tailored' : 'saved',
-      ...(draft ? { cv_draft_id: draft.draft_id, cv_version: draft.version } : {}),
+      status: versioned ? 'tailored' : 'saved',
+      ...(versioned ? { cv_draft_id: versioned.draft_id, cv_version: versioned.version } : {}),
     })
     setApplications((old) => [created, ...old])
     setNotice('Application added to your tracker.')
@@ -1226,7 +1297,7 @@ function JobsPage({
             <div className="subsection-title"><h4>Saved roles</h4><span>{savedJobs.length} saved</span></div>
             <div className="saved-role-list">
               {savedJobs.map((saved) => (
-                <button type="button" key={saved.id} className={`saved-role${saved.id === activeJobId ? ' selected' : ''}`} onClick={() => onSelectJob(saved.id)}>
+                <button type="button" key={saved.id} className={`saved-role${saved.id === activeJobId ? ' selected' : ''}`} onClick={() => onSelectJob(saved.id)} disabled={Boolean(busy)}>
                   <span className="saved-role-icon"><BriefcaseBusiness size={16} /></span>
                   <span><strong>{saved.title}</strong><small>{saved.company}</small></span>
                   {saved.id === activeJobId ? <CheckCircle2 size={17} /> : <ArrowRight size={15} />}
