@@ -21,10 +21,12 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError } from './api'
+import { newBullet, requiredFieldError, withoutBlankClaims } from './cvDocument'
 import type {
   Application,
   ApplicationStatus,
   Batch,
+  CvClaim,
   CvDocument,
   CvDraft,
   CvExperience,
@@ -48,6 +50,7 @@ const PROFILE_PENDING_EXTRACTION_KEY = 'cv-tailor.profile-pending-extraction-id'
 const JOBS_KEY = 'cv-tailor.saved-jobs'
 const ACTIVE_JOB_KEY = 'cv-tailor.active-job-id'
 const BATCH_KEY = 'cv-tailor.batch-id'
+const MAX_BULLETS = 12
 const APPLICATION_STATUSES: ApplicationStatus[] = [
   'saved',
   'tailored',
@@ -110,6 +113,7 @@ function App() {
   const [match, setMatch] = useState<MatchResult | null>(null)
   const [matchHistory, setMatchHistory] = useState<MatchResult[]>([])
   const [draft, setDraft] = useState<CvDraft | null>(null)
+  const [draftEdits, setDraftEdits] = useState<CvDocument | null>(null)
   const [applications, setApplications] = useState<Application[]>([])
   const [batch, setBatch] = useState<Batch | null>(null)
   const [busy, setBusy] = useState('')
@@ -247,6 +251,12 @@ function App() {
     operation().catch((caught: unknown) => setError(errorMessage(caught))).finally(() => setBusy(''))
   }
 
+  /** Show a different draft, or none, and clear edits that belonged to the previous one. */
+  function showDraft(next: CvDraft | null) {
+    setDraft(next)
+    setDraftEdits(null)
+  }
+
   function saveJobs(jobs: SavedJob[]) {
     setSavedJobs(jobs)
     localStorage.setItem(JOBS_KEY, JSON.stringify(jobs))
@@ -259,7 +269,7 @@ function App() {
     setJobConfirmed(false)
     setMatch(null)
     setMatchHistory([])
-    setDraft(null)
+    showDraft(null)
   }
 
   async function uploadCv(file: File) {
@@ -271,7 +281,7 @@ function App() {
     setProfileConfirmed(false)
     setMatch(null)
     setMatchHistory([])
-    setDraft(null)
+    showDraft(null)
     setNotice(`CV uploaded${uploaded.pages ? ` · ${uploaded.pages} pages` : ''}. Extract your profile when ready.`)
   }
 
@@ -291,7 +301,7 @@ function App() {
     setProfileConfirmed(true)
     setMatch(null)
     setMatchHistory([])
-    setDraft(null)
+    showDraft(null)
     setNotice(`Profile confirmed · version ${result.version}`)
   }
 
@@ -300,7 +310,7 @@ function App() {
     setProfileConfirmed(false)
     setMatch(null)
     setMatchHistory([])
-    setDraft(null)
+    showDraft(null)
   }
 
   async function extractJob() {
@@ -331,7 +341,7 @@ function App() {
     })
     setMatch(null)
     setMatchHistory([])
-    setDraft(null)
+    showDraft(null)
     setNotice(`Role reviewed · version ${result.version}`)
   }
 
@@ -340,7 +350,7 @@ function App() {
     const result = await api.match(profileId, activeJobId)
     setMatch(result)
     setMatchHistory((old) => [result, ...old.filter((item) => item.match_id !== result.match_id)])
-    setDraft(null)
+    showDraft(null)
     setNotice('Fit analysis is ready.')
   }
 
@@ -350,14 +360,18 @@ function App() {
       throw new Error('Recalculate an up-to-date match before drafting a CV.')
     }
     const result = await api.createDraft(profileId, activeJobId, match.match_id)
-    setDraft(result)
+    showDraft(result)
     setNotice('Tailored CV draft created. Review every claim before using it.')
   }
 
   async function saveDraft(document: CvDocument) {
     if (!draft) throw new Error('Create a draft first.')
-    const result = await api.saveDraft(draft.draft_id, document)
+    const missing = requiredFieldError(document)
+    if (missing) throw new Error(missing)
+    const result = await api.saveDraft(draft.draft_id, withoutBlankClaims(document))
     setDraft(result)
+    // Keep anything typed while the save was in progress.
+    setDraftEdits((current) => current === document ? null : current)
     setNotice(`Draft saved as version ${result.version}.`)
   }
 
@@ -410,7 +424,7 @@ function App() {
         ?? matchHistoryResult.matches[0]
         ?? null,
     )
-    setDraft(linked)
+    showDraft(linked)
     setView('jobs')
     setNotice(
       application.cv_version !== null && linked.version !== application.cv_version
@@ -567,10 +581,11 @@ function App() {
               onMatch={() => run('match', calculateMatch)}
               onSelectMatch={(selected) => {
                 setMatch(selected)
-                setDraft(null)
+                showDraft(null)
               }}
               onDraft={() => run('draft', createDraft)}
-              onDraftChange={(document) => setDraft((old) => old ? { ...old, document } : old)}
+              draftEdits={draftEdits}
+              onDraftChange={setDraftEdits}
               onSaveDraft={(document) => run('save-draft', () => saveDraft(document))}
               onVerifyDraft={() => run('verify-claims', verifyDraft)}
               onApproveClaim={(path) => run(`approve-claim-${path}`, () => approveUncertainClaim(path))}
@@ -1136,6 +1151,7 @@ function JobsPage({
   match,
   matchHistory,
   draft,
+  draftEdits,
   batchText,
   setBatchText,
   batch,
@@ -1166,6 +1182,7 @@ function JobsPage({
   match: MatchResult | null
   matchHistory: MatchResult[]
   draft: CvDraft | null
+  draftEdits: CvDocument | null
   batchText: string
   setBatchText: (value: string) => void
   batch: Batch | null
@@ -1243,7 +1260,7 @@ function JobsPage({
           />
         )}
 
-        {draft && <CvEditor draft={draft} busy={busy} onChange={onDraftChange} onSave={onSaveDraft} onVerify={onVerifyDraft} onApproveClaim={onApproveClaim} onAddApplication={onAddApplication} onOpenApplications={onOpenApplications} />}
+        {draft && <CvEditor draft={draft} edits={draftEdits} busy={busy} onChange={onDraftChange} onSave={onSaveDraft} onVerify={onVerifyDraft} onApproveClaim={onApproveClaim} onAddApplication={onAddApplication} onOpenApplications={onOpenApplications} />}
       </section>
 
       <aside className="side-stack">
@@ -1474,6 +1491,7 @@ function MatchPanel({
 
 function CvEditor({
   draft,
+  edits,
   busy,
   onChange,
   onSave,
@@ -1483,6 +1501,7 @@ function CvEditor({
   onOpenApplications,
 }: {
   draft: CvDraft
+  edits: CvDocument | null
   busy: string
   onChange: (document: CvDocument) => void
   onSave: (document: CvDocument) => void
@@ -1492,26 +1511,22 @@ function CvEditor({
   onOpenApplications: () => void
 }) {
   const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit')
-  const document = draft.document
-  const exportReady = draft.claim_reviews.every((review) =>
+  // Reviews, approvals, and downloads all belong to the saved version, not to unsaved edits.
+  const document = edits ?? draft.document
+  const hasUnsavedEdits = edits !== null
+  const exportReady = !hasUnsavedEdits && draft.claim_reviews.every((review) =>
     review.status === 'supported' ||
     (review.status === 'uncertain' && review.user_approved),
   )
   const hasPendingReviews = draft.claim_reviews.some((review) => review.status === 'pending')
   function updateClaim(key: 'full_name' | 'location' | 'summary' | 'email' | 'phone' | 'linkedin_url' | 'github_url' | 'portfolio_url', value: string) {
     const existing = document[key]
-    if (!existing && value) return
-    const nextClaim = value && existing ? {
-      text: value,
-      source_paths: existing.source_paths,
-      source_origin: existing.source_origin,
-    } : null
-    onChange({ ...document, [key]: key === 'full_name' ? nextClaim ?? document.full_name : nextClaim })
+    if (!existing) return
+    onChange({ ...document, [key]: { ...existing, text: value } })
   }
   function updateCollection(key: CvCollectionKey, index: number, text: string) {
     const values = [...document[key]]
-    if (!text.trim()) values.splice(index, 1)
-    else values[index] = { ...values[index], text }
+    values[index] = { ...values[index], text }
     onChange({ ...document, [key]: values })
   }
   function updateExperience(index: number, key: 'title' | 'company', text: string) {
@@ -1519,18 +1534,22 @@ function CvEditor({
     experience[index] = { ...experience[index], [key]: { ...experience[index][key], text } }
     onChange({ ...document, experience })
   }
-  function updateBullets(index: number, text: string) {
+  function setBullets(index: number, bullets: CvClaim[]) {
     const experience = [...document.experience]
-    const original = experience[index].bullets
-    experience[index] = {
-      ...experience[index],
-      bullets: text.split('\n').filter(Boolean).map((line, bulletIndex) => ({
-        text: line,
-        source_paths: original[bulletIndex]?.source_paths ?? original.at(-1)?.source_paths ?? ['roles[0].bullets[0]'],
-        source_origin: original[bulletIndex]?.source_origin ?? original.at(-1)?.source_origin ?? 'cv',
-      })),
-    }
+    experience[index] = { ...experience[index], bullets }
     onChange({ ...document, experience })
+  }
+  function updateBullet(index: number, bulletIndex: number, text: string) {
+    setBullets(index, document.experience[index].bullets.map((bullet, position) =>
+      position === bulletIndex ? { ...bullet, text: text.replace(/\s*\n\s*/g, ' ') } : bullet,
+    ))
+  }
+  function removeBullet(index: number, bulletIndex: number) {
+    setBullets(index, document.experience[index].bullets.filter((_, position) => position !== bulletIndex))
+  }
+  function addBullet(index: number) {
+    const experience = document.experience[index]
+    setBullets(index, [...experience.bullets, newBullet(experience, draft.document)])
   }
   const preview = activeTab === 'preview'
   return (
@@ -1541,10 +1560,10 @@ function CvEditor({
           <button type="button" role="tab" aria-selected={!preview} className={!preview ? 'selected' : ''} onClick={() => setActiveTab('edit')}>Edit content</button>
           <button type="button" role="tab" aria-selected={preview} className={preview ? 'selected' : ''} onClick={() => setActiveTab('preview')}>Preview</button>
         </div>
-        <span className="saved-version"><CheckCircle2 size={14} /> Saved versions · {draft.version}</span>
+        <span className={`saved-version${hasUnsavedEdits ? ' has-unsaved-edits' : ''}`}>{hasUnsavedEdits ? <><CircleHelp size={14} /> Unsaved edits</> : <><CheckCircle2 size={14} /> Saved versions · {draft.version}</>}</span>
       </div>
       {preview ? (
-        <CvPreview document={document} />
+        <CvPreview document={withoutBlankClaims(document)} />
       ) : (
         <div className="cv-edit-form">
           <div className="cv-edit-row">
@@ -1569,7 +1588,13 @@ function CvEditor({
                 <label className="evidence-field"><span className="field-label">Role title</span><input value={experience.title.text} onChange={(event) => updateExperience(index, 'title', event.target.value)} /></label>
                 <label className="evidence-field"><span className="field-label">Company</span><input value={experience.company.text} onChange={(event) => updateExperience(index, 'company', event.target.value)} /></label>
               </div>
-              <label className="evidence-field"><span className="field-label">Achievements · one per line</span><textarea rows={Math.min(6, Math.max(2, experience.bullets.length))} value={experience.bullets.map((bullet) => bullet.text).join('\n')} onChange={(event) => updateBullets(index, event.target.value)} /></label>
+              {experience.bullets.map((bullet, bulletIndex) => (
+                <div className="cv-bullet-edit" key={`cv-role-${index}-bullet-${bulletIndex}`}>
+                  <label className="evidence-field"><span className="field-label">Achievement {bulletIndex + 1}</span><textarea rows={2} maxLength={1000} value={bullet.text} onChange={(event) => updateBullet(index, bulletIndex, event.target.value)} /></label>
+                  <button type="button" className="button button-quiet button-small" aria-label={`Remove achievement ${bulletIndex + 1} from ${experience.title.text || `role ${index + 1}`}`} onClick={() => removeBullet(index, bulletIndex)}><X size={13} /></button>
+                </div>
+              ))}
+              {experience.bullets.length < MAX_BULLETS && <button type="button" className="button button-outline button-small cv-add-bullet" onClick={() => addBullet(index)}><Plus size={14} /> Add achievement</button>}
             </div>
           ))}
           {([
@@ -1596,10 +1621,10 @@ function CvEditor({
       <section className="claim-review-panel" aria-label="Claim verification">
         <div className="subsection-title">
           <h4>Claim verification</h4>
-          <span>{exportReady ? 'Ready to export' : 'Review required before export'}</span>
+          <span>{hasUnsavedEdits ? `Results are for saved version ${draft.version} · save to recheck` : exportReady ? 'Ready to export' : 'Review required before export'}</span>
         </div>
         {hasPendingReviews && (
-          <button type="button" className="button button-outline" disabled={Boolean(busy)} onClick={onVerify}>
+          <button type="button" className="button button-outline" disabled={Boolean(busy) || hasUnsavedEdits} onClick={onVerify}>
             {busy === 'verify-claims' ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
             Verify all claims
           </button>
@@ -1616,7 +1641,7 @@ function CvEditor({
               {review.status === 'uncertain' && (
                 review.user_approved
                   ? <span className="claim-approved">Approved for export</span>
-                  : <button type="button" className="button button-small button-outline" disabled={Boolean(busy)} onClick={() => onApproveClaim(review.path)}>Approve uncertainty</button>
+                  : <button type="button" className="button button-small button-outline" disabled={Boolean(busy) || hasUnsavedEdits} onClick={() => onApproveClaim(review.path)}>Approve uncertainty</button>
               )}
               {['unsupported', 'contradicted'].includes(review.status) && <span className="claim-blocked">Edit and save to recheck</span>}
             </div>
@@ -1624,7 +1649,7 @@ function CvEditor({
         </div>
       </section>
       <div className="cv-editor-footer">
-        <span className="form-hint"><FileCheck2 size={14} /> Edits are checked against your confirmed profile.</span>
+        <span className="form-hint"><FileCheck2 size={14} /> {hasUnsavedEdits ? 'Save your edits before downloading, approving, or tracking this CV.' : 'Edits are checked against your confirmed profile.'}</span>
         <div className="cv-action-buttons">
           <a className="button button-outline" href={exportReady ? `/cv/drafts/${draft.draft_id}/export.docx` : undefined} aria-disabled={!exportReady} onClick={(event) => { if (!exportReady) event.preventDefault() }}><ArrowDownToLine size={15} /> Word</a>
           <a className="button button-outline" href={exportReady ? `/cv/drafts/${draft.draft_id}/export.pdf` : undefined} aria-disabled={!exportReady} onClick={(event) => { if (!exportReady) event.preventDefault() }}><ArrowDownToLine size={15} /> PDF</a>
@@ -1633,7 +1658,7 @@ function CvEditor({
       </div>
       <div className="tracker-prompt">
         <div><span className="tracker-icon"><ClipboardCheck size={18} /></span><span><strong>Keep this opportunity moving.</strong><small>Save this role to your application tracker with the draft attached.</small></span></div>
-        <button type="button" className="button button-small button-outline" disabled={Boolean(busy)} onClick={onAddApplication}>{busy === 'application' ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Track application</button>
+        <button type="button" className="button button-small button-outline" disabled={Boolean(busy) || hasUnsavedEdits} onClick={onAddApplication}>{busy === 'application' ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />} Track application</button>
       </div>
       <div className="draft-tail-link"><button type="button" className="text-button" onClick={onOpenApplications}>View your application tracker <ArrowRight size={14} /></button></div>
     </section>

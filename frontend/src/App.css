@@ -2231,6 +2231,21 @@
   background: #fdfdfa;
 }
 
+.cv-bullet-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+}
+
+.cv-add-bullet {
+  justify-self: start;
+}
+
+.saved-version.has-unsaved-edits {
+  color: #8a5a12;
+}
+
 .cv-role-edit > .source-origin-badge {
   margin-bottom: 1px;
 }
