@@ -82,6 +82,14 @@ function evidenceSourceLabel(source: EvidenceSource): string {
   return source === 'user_confirmed' ? 'User-confirmed' : 'Uploaded CV'
 }
 
+function shownVersion<T extends { version: number }>(versions: T[], pinned: number | undefined): T | undefined {
+  if (pinned !== undefined) {
+    const match = versions.find((version) => version.version === pinned)
+    if (match) return match
+  }
+  return versions.at(-1)
+}
+
 function roleHasUserConfirmedDetails(role: Role): boolean {
   return [role.title, role.company, role.start_date, role.end_date, ...role.bullets]
     .some((item) => item?.evidence.source === 'user_confirmed')
@@ -123,6 +131,7 @@ function App() {
   const [batchText, setBatchText] = useState('')
   // Updated during render, so a response can tell whether the user has since moved on.
   const currentRef = useRef({ profileId, activeJobId, draft, draftEdits, job })
+  const viewingPinnedDraft = useRef(false)
   const importedBatchJobs = useRef(new Set<string>())
 
   const currentJob = savedJobs.find((saved) => saved.id === activeJobId)
@@ -134,10 +143,6 @@ function App() {
   ], [profileConfirmed, jobConfirmed, match, draft])
 
   useEffect(() => {
-    currentRef.current = { profileId, activeJobId, draft, draftEdits, job }
-  }, [profileId, activeJobId, draft, draftEdits, job])
-
-  useEffect(() => {
     if (draftEdits === null) return
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
@@ -147,12 +152,18 @@ function App() {
   }, [draftEdits])
 
   useEffect(() => {
+    currentRef.current = { profileId, activeJobId, draft, draftEdits, job }
+  }, [profileId, activeJobId, draft, draftEdits, job])
+
+  useEffect(() => {
     if (!profileId) return
     if (localStorage.getItem(PROFILE_PENDING_EXTRACTION_KEY) === profileId) return
     let active = true
     api.getProfile(profileId).then((history) => {
-      if (!active) return
-      const current = history.versions.at(-1)
+      if (!active || currentRef.current.profileId !== profileId) return
+      const openDraft = currentRef.current.draft
+      const pinned = openDraft?.profile_id === profileId ? openDraft.profile_version : undefined
+      const current = shownVersion(history.versions, pinned)
       if (current) {
         setProfile(current.profile)
         setProfileConfirmed(current.confirmed)
@@ -175,14 +186,16 @@ function App() {
     if (!activeJobId) return
     let active = true
     api.getJob(activeJobId).then((history) => {
-      if (!active) return
-      const current = history.versions.at(-1)
+      if (!active || currentRef.current.activeJobId !== activeJobId) return
+      const openDraft = currentRef.current.draft
+      const pinned = openDraft?.job_id === activeJobId ? openDraft.job_version : undefined
+      const current = shownVersion(history.versions, pinned)
       if (current) {
         setJob(current.job)
         setJobConfirmed(current.confirmed)
       }
     }).catch(() => {
-      if (active) {
+      if (active && currentRef.current.activeJobId === activeJobId) {
         setJob(null)
         setJobConfirmed(false)
         setError('Could not load the saved role. Try selecting it again or check that the API is running.')
@@ -273,8 +286,53 @@ function App() {
 
   /** Show a different draft, or none, and clear edits that belonged to the previous one. */
   function showDraft(next: CvDraft | null) {
+    currentRef.current = { ...currentRef.current, draft: next, draftEdits: null }
+    if (next === null) viewingPinnedDraft.current = false
     setDraft(next)
     setDraftEdits(null)
+  }
+
+  function closePinnedDraft() {
+    const pinned = viewingPinnedDraft.current
+    showDraft(null)
+    if (pinned) void restoreLatestInputs()
+  }
+
+  async function restoreLatestInputs() {
+    const profileKey = currentRef.current.profileId
+    const jobKey = currentRef.current.activeJobId
+    if (profileKey) {
+      try {
+        const history = await api.getProfile(profileKey)
+        if (currentRef.current.profileId !== profileKey || currentRef.current.draft) return
+        const current = history.versions.at(-1)
+        if (current) {
+          setProfile(current.profile)
+          setProfileConfirmed(current.confirmed)
+        }
+      } catch (caught: unknown) {
+        if (currentRef.current.profileId === profileKey && !currentRef.current.draft) {
+          setError(caught instanceof ApiError && caught.status === 404
+            ? 'Could not load the saved profile. Upload the CV again or check that the API is running.'
+            : `Could not load the saved profile: ${errorMessage(caught)}`)
+        }
+      }
+    }
+    if (jobKey) {
+      try {
+        const history = await api.getJob(jobKey)
+        if (currentRef.current.activeJobId !== jobKey || currentRef.current.draft) return
+        const current = history.versions.at(-1)
+        if (current) {
+          setJob(current.job)
+          setJobConfirmed(current.confirmed)
+        }
+      } catch {
+        if (currentRef.current.activeJobId === jobKey && !currentRef.current.draft) {
+          setError('Could not load the saved role. Try selecting it again or check that the API is running.')
+        }
+      }
+    }
   }
 
   /** Returns false when the user chose to keep unsaved CV edits. */
@@ -297,15 +355,18 @@ function App() {
     setJobConfirmed(false)
     setMatch(null)
     setMatchHistory([])
-    showDraft(null)
+    closePinnedDraft()
     return true
   }
 
   async function reloadJob(jobId: string) {
     try {
       const history = await api.getJob(jobId)
-      const current = history.versions.at(-1)
-      if (!current || currentRef.current.activeJobId !== jobId) return
+      if (currentRef.current.activeJobId !== jobId) return
+      const openDraft = currentRef.current.draft
+      const pinned = openDraft?.job_id === jobId ? openDraft.job_version : undefined
+      const current = shownVersion(history.versions, pinned)
+      if (!current) return
       setJob(current.job)
       setJobConfirmed(current.confirmed)
     } catch {
@@ -420,7 +481,7 @@ function App() {
     if (currentRef.current.activeJobId !== jobId || currentRef.current.profileId !== profileId) return
     setMatch(result)
     setMatchHistory((old) => [result, ...old.filter((item) => item.match_id !== result.match_id)])
-    showDraft(null)
+    closePinnedDraft()
     setNotice('Fit analysis is ready.')
   }
 
@@ -478,34 +539,51 @@ function App() {
   async function openLinkedDraft(application: Application) {
     if (!application.cv_draft_id || !confirmLeaveDraft()) return
     const draftId = application.cv_draft_id
+    const started = currentRef.current
     const linked = await api.getDraft(draftId)
-    const [jobHistory, matchHistoryResult] = await Promise.all([
+    const [profileHistory, jobHistory, matchHistoryResult] = await Promise.all([
+      api.getProfile(linked.profile_id),
       api.getJob(linked.job_id),
       api.getMatchHistory(linked.profile_id, linked.job_id),
     ])
-    const jobVersion = jobHistory.versions.find((version) => version.version === linked.job_version)
-      ?? jobHistory.versions.at(-1)
+    if (
+      currentRef.current.profileId !== started.profileId
+      || currentRef.current.activeJobId !== started.activeJobId
+    ) return
+    const profileVersion = shownVersion(profileHistory.versions, linked.profile_version)
+    const jobVersion = shownVersion(jobHistory.versions, linked.job_version)
+    if (!profileVersion || !jobVersion) {
+      throw new Error('The profile or role version used by this CV could not be loaded.')
+    }
 
+    currentRef.current = {
+      profileId: linked.profile_id,
+      activeJobId: linked.job_id,
+      draft: linked,
+      draftEdits: null,
+      job: jobVersion.job,
+    }
     setProfileId(linked.profile_id)
     localStorage.setItem(PROFILE_KEY, linked.profile_id)
+    setProfile(profileVersion.profile)
+    setProfileConfirmed(profileVersion.confirmed)
     setActiveJobId(linked.job_id)
     localStorage.setItem(ACTIVE_JOB_KEY, linked.job_id)
-    if (jobVersion) {
-      setJob(jobVersion.job)
-      setJobConfirmed(jobVersion.confirmed)
-    }
+    setJob(jobVersion.job)
+    setJobConfirmed(jobVersion.confirmed)
     setMatchHistory(matchHistoryResult.matches)
     setMatch(
       matchHistoryResult.matches.find((item) => item.match_id === linked.match_id)
         ?? matchHistoryResult.matches[0]
         ?? null,
     )
+    viewingPinnedDraft.current = true
     showDraft(linked)
     setView('jobs')
     setNotice(
       application.cv_version !== null && linked.version !== application.cv_version
         ? `This application is linked to CV version ${application.cv_version}. Opened the latest version, version ${linked.version}, so edits and downloads stay on the current draft.`
-        : `Opened CV version ${linked.version}.`,
+        : `Opened CV version ${linked.version}. Showing profile version ${linked.profile_version} and role version ${linked.job_version}.`,
     )
   }
 
@@ -661,7 +739,7 @@ function App() {
               onMatch={() => run('match', calculateMatch)}
               onSelectMatch={(selected) => {
                 setMatch(selected)
-                showDraft(null)
+                closePinnedDraft()
               }}
               onDraft={() => run('draft', createDraft)}
               draftEdits={draftEdits}
