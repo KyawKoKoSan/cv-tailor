@@ -57,6 +57,7 @@ async def submit_job_extraction_batch(
     summary="Queue CV drafts for reviewed jobs",
     responses={
         404: {"description": "The profile or one or more reviewed jobs were not found"},
+        422: {"description": "The confirmed profile has no full name"},
         503: {"description": "Redis is unavailable or the batch could not be fully enqueued"},
     },
 )
@@ -65,8 +66,14 @@ async def submit_cv_draft_batch(
     response: Response,
 ) -> BatchResponse:
     """Queue CV drafting for a confirmed profile and reviewed job ids."""
-    if get_latest_confirmed_profile(request.profile_id) is None:
+    profile = get_latest_confirmed_profile(request.profile_id)
+    if profile is None:
         raise HTTPException(status_code=404, detail="No confirmed profile version was found.")
+    if profile.profile.full_name is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Add a full name to the confirmed profile before drafting a CV.",
+        )
     missing_jobs = [
         job_id for job_id in request.job_ids if get_latest_confirmed_job(job_id) is None
     ]

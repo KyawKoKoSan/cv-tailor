@@ -50,6 +50,8 @@ const PROFILE_PENDING_EXTRACTION_KEY = 'cv-tailor.profile-pending-extraction-id'
 const JOBS_KEY = 'cv-tailor.saved-jobs'
 const ACTIVE_JOB_KEY = 'cv-tailor.active-job-id'
 const BATCH_KEY = 'cv-tailor.batch-id'
+const BATCH_IDS_KEY = 'cv-tailor.batch-ids'
+const TERMINAL_BATCH_STATUSES = new Set(['completed', 'failed', 'partial_failure'])
 const MAX_BULLETS = 12
 const APPLICATION_STATUSES: ApplicationStatus[] = [
   'saved',
@@ -60,6 +62,27 @@ const APPLICATION_STATUSES: ApplicationStatus[] = [
   'rejected',
   'skipped',
 ]
+
+function readTrackedBatchIds(): string[] {
+  const ids: string[] = []
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(BATCH_IDS_KEY) ?? '[]')
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && item && !ids.includes(item)) ids.push(item)
+      }
+    }
+  } catch {
+    // Fall back to the displayed batch id when the stored list cannot be read.
+  }
+  const current = localStorage.getItem(BATCH_KEY)
+  if (current && !ids.includes(current)) ids.unshift(current)
+  return ids
+}
+
+function writeTrackedBatchIds(ids: string[]) {
+  localStorage.setItem(BATCH_IDS_KEY, JSON.stringify(ids))
+}
 
 function readSavedJobs(): SavedJob[] {
   try {
@@ -124,6 +147,7 @@ function App() {
   const [draftEdits, setDraftEdits] = useState<CvDocument | null>(null)
   const [applications, setApplications] = useState<Application[]>([])
   const [batch, setBatch] = useState<Batch | null>(null)
+  const [watchedBatches, setWatchedBatches] = useState<Batch[]>([])
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -229,53 +253,68 @@ function App() {
   }, [])
 
   useEffect(() => {
-    const batchId = localStorage.getItem(BATCH_KEY)
-    if (!batchId) return
+    const batchIds = readTrackedBatchIds()
+    if (!batchIds.length) return
     let active = true
-    api.getBatch(batchId).then((savedBatch) => {
-      if (active) setBatch(savedBatch)
-    }).catch((caught: unknown) => {
+    Promise.all(batchIds.map((batchId) => api.getBatch(batchId).catch((caught: unknown) => {
+      if (active) setError(`Could not restore batch progress: ${errorMessage(caught)}`)
+      return null
+    }))).then((results) => {
       if (!active) return
-      setError(`Could not restore batch progress: ${errorMessage(caught)}`)
+      const loaded = results.filter((item): item is Batch => item !== null)
+      setWatchedBatches(loaded)
+      const displayedId = localStorage.getItem(BATCH_KEY)
+      setBatch(loaded.find((item) => item.batch_id === displayedId) ?? loaded[0] ?? null)
     })
     return () => { active = false }
   }, [])
 
   useEffect(() => {
-    if (!batch?.batch_id || ['completed', 'failed', 'partial_failure'].includes(batch.status)) return
+    const unfinished = watchedBatches.filter((item) => !TERMINAL_BATCH_STATUSES.has(item.status))
+    if (!unfinished.length) return
     const timer = window.setInterval(() => {
-      api.getBatch(batch.batch_id).then(setBatch)
-        .catch((caught: unknown) => setError(`Could not refresh batch progress: ${errorMessage(caught)}`))
+      Promise.all(unfinished.map((item) => api.getBatch(item.batch_id))).then((results) => {
+        setWatchedBatches((old) => {
+          const byId = new Map(old.map((item) => [item.batch_id, item]))
+          for (const result of results) byId.set(result.batch_id, result)
+          return [...byId.values()]
+        })
+        const displayedId = localStorage.getItem(BATCH_KEY)
+        const displayed = results.find((item) => item.batch_id === displayedId)
+        if (displayed) setBatch(displayed)
+      }).catch((caught: unknown) => setError(`Could not refresh batch progress: ${errorMessage(caught)}`))
     }, 2500)
     return () => window.clearInterval(timer)
-  }, [batch])
+  }, [watchedBatches])
 
   // Runs for restored batches too, including ones that finished while the page was closed.
   useEffect(() => {
-    if (batch?.operation !== 'job_extraction') return
-    for (const item of batch.items) {
-      const jobId = item.job_id
-      if (item.status !== 'completed' || !jobId || importedBatchJobs.current.has(jobId)) continue
-      importedBatchJobs.current.add(jobId)
-      api.getJob(jobId).then((history) => {
-        const extracted = history.versions.at(-1)?.job
-        if (!extracted) return
-        setSavedJobs((old) => {
-          if (old.some((entry) => entry.id === jobId)) return old
-          const updated: SavedJob[] = [{
-            id: jobId,
-            title: extracted.title?.value ?? 'Untitled role',
-            company: extracted.company?.value ?? 'Company not listed',
-          }, ...old]
-          localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
-          return updated
+    for (const watched of watchedBatches) {
+      if (watched.operation !== 'job_extraction') continue
+      for (const item of watched.items) {
+        const jobId = item.job_id
+        if (item.status !== 'completed' || !jobId || importedBatchJobs.current.has(jobId)) continue
+        importedBatchJobs.current.add(jobId)
+        api.getJob(jobId).then((history) => {
+          const extracted = history.versions.at(-1)?.job
+          if (!extracted) return
+          setSavedJobs((old) => {
+            if (old.some((entry) => entry.id === jobId)) return old
+            const updated: SavedJob[] = [{
+              id: jobId,
+              title: extracted.title?.value ?? 'Untitled role',
+              company: extracted.company?.value ?? 'Company not listed',
+            }, ...old]
+            localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
+            return updated
+          })
+        }).catch((caught: unknown) => {
+          importedBatchJobs.current.delete(jobId)
+          setError(`Could not load a completed batch role: ${errorMessage(caught)}`)
         })
-      }).catch((caught: unknown) => {
-        importedBatchJobs.current.delete(jobId)
-        setError(`Could not load a completed batch role: ${errorMessage(caught)}`)
-      })
+      }
     }
-  }, [batch])
+  }, [watchedBatches])
 
   function run(action: string, operation: () => Promise<void>) {
     setError('')
@@ -528,12 +567,24 @@ function App() {
 
   async function queueBatch() {
     const descriptions = batchText.split(/^\s*---\s*$/m).map((text) => text.trim()).filter(Boolean)
-    if (descriptions.length < 2) throw new Error('Add at least two job descriptions, separated by a line containing --- .')
+    if (descriptions.length < 1) throw new Error('Add at least one job description.')
+    if (descriptions.length > 25) throw new Error('Queue at most 25 job descriptions at a time.')
+    const shortIndex = descriptions.findIndex((text) => text.length < 20)
+    if (shortIndex !== -1) {
+      throw new Error(`Job description ${shortIndex + 1} must be at least 20 characters.`)
+    }
+    const longIndex = descriptions.findIndex((text) => text.length > 40_000)
+    if (longIndex !== -1) {
+      throw new Error(`Job description ${longIndex + 1} must be at most 40,000 characters.`)
+    }
     const result = await api.submitJobBatch(descriptions)
+    const tracked = readTrackedBatchIds()
+    if (!tracked.includes(result.batch_id)) writeTrackedBatchIds([result.batch_id, ...tracked])
     setBatch(result)
+    setWatchedBatches((old) => [result, ...old.filter((item) => item.batch_id !== result.batch_id)])
     localStorage.setItem(BATCH_KEY, result.batch_id)
     setBatchText('')
-    setNotice(`${result.total_items} job descriptions added to the background queue.`)
+    setNotice(`${result.total_items} job description${result.total_items === 1 ? '' : 's'} added to the background queue.`)
   }
 
   async function openLinkedDraft(application: Application) {
@@ -1873,7 +1924,7 @@ function BatchForm({
       <div className="batch-heading"><span className="side-note-icon"><BriefcaseBusiness size={18} /></span><span className="batch-tag">BETA</span></div>
       <h3>Have a few roles in mind?</h3>
       <p>Job text is sent to your configured AI provider for extraction. Separate descriptions with a line containing <code>---</code> and review each result.</p>
-      <textarea className="batch-textarea" rows={5} aria-label="Multiple job descriptions, separated by ---" placeholder={'Paste job description one…\n---\nPaste job description two…'} value={text} onChange={(event) => setText(event.target.value)} />
+      <textarea className="batch-textarea" rows={5} aria-label="Job descriptions, separated by ---" placeholder={'Paste a job description…\n---\nPaste another job description…'} value={text} onChange={(event) => setText(event.target.value)} />
       <button type="button" className="button button-outline batch-submit" disabled={Boolean(busy) || !text.trim()} onClick={onSubmit}>
         {busy === 'batch' ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />} Queue job extraction
       </button>

@@ -242,7 +242,8 @@ curl -X POST http://127.0.0.1:8000/batches/job-extractions \
   -d '{"descriptions":["Paste the first complete job description here.","Paste another complete job description here."]}'
 ```
 
-After confirming the resulting job versions, queue tailored CV drafts for one confirmed profile:
+After confirming the resulting job versions, queue tailored CV drafts for one confirmed profile.
+The confirmed profile must include a full name:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/batches/cv-drafts \
@@ -278,8 +279,9 @@ LLM_INPUT_COST_PER_1M_TOKENS_USD=
 LLM_OUTPUT_COST_PER_1M_TOKENS_USD=
 ```
 
-Set these from the pricing for your configured provider/model; blank rates leave cost unavailable
-rather than assuming a price. Query totals, per-operation/model breakdowns, and recent call records:
+Set these from the pricing for your configured provider/model. Blank or invalid rates leave cost
+unavailable rather than assuming a price, and they do not block model calls. Query totals,
+per-operation/model breakdowns, and recent call records:
 
 ```text
 GET /usage

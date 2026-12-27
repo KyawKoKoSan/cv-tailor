@@ -121,8 +121,10 @@ def _configured_cost_rate(name: str) -> Decimal | None:
         return None
     try:
         rate = Decimal(value)
-    except InvalidOperation as exc:
-        raise LLMConfigurationError(f"{name} must be a non-negative USD rate.") from exc
+    except InvalidOperation:
+        logger.warning("%s is not a valid USD rate; cost estimates are unavailable.", name)
+        return None
     if not rate.is_finite() or rate < 0:
-        raise LLMConfigurationError(f"{name} must be a non-negative USD rate.")
+        logger.warning("%s is not a valid USD rate; cost estimates are unavailable.", name)
+        return None
     return rate

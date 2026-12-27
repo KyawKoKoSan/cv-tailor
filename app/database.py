@@ -30,6 +30,8 @@ def database_connection() -> Generator[sqlite3.Connection, None, None]:
     """Open a transactional SQLite connection with named-column access."""
     connection = sqlite3.connect(database_path(), timeout=10)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA busy_timeout=10000")
     try:
         yield connection
         connection.commit()
