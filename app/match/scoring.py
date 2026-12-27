@@ -519,6 +519,14 @@ def _location_factor(profile: ProfileExtract, job: JobExtract) -> tuple[ScoreFac
 
     target_tokens = _location_tokens(target)
     candidate_tokens = _location_tokens(candidate)
+    if not candidate_tokens:
+        return (
+            _unscored_factor(
+                "location",
+                "The candidate location could not be reduced to comparable place terms.",
+            ),
+            "Location was not scored because the candidate place could not be compared.",
+        )
     if not target_tokens:
         return (
             _unscored_factor(
@@ -527,7 +535,7 @@ def _location_factor(profile: ProfileExtract, job: JobExtract) -> tuple[ScoreFac
             ),
             "Location was not scored because its place could not be compared.",
         )
-    is_match = target_tokens <= candidate_tokens
+    is_match = _locations_match(candidate_tokens, target_tokens)
     return (
         ScoreFactor(
             name="location",
@@ -536,7 +544,7 @@ def _location_factor(profile: ProfileExtract, job: JobExtract) -> tuple[ScoreFac
             scored=True,
             explanation=(
                 f"Candidate location '{candidate}' "
-                f"{'matches' if is_match else 'does not contain'} job location '{target}'."
+                f"{'matches' if is_match else 'does not match'} job location '{target}'."
             ),
         ),
         None,
@@ -636,6 +644,12 @@ def _location_tokens(text: str) -> frozenset[str]:
         for token in _TOKEN_PATTERN.findall(text.casefold())
         if token not in _LOCATION_QUALIFIERS
     )
+
+
+def _locations_match(candidate_tokens: frozenset[str], target_tokens: frozenset[str]) -> bool:
+    if not candidate_tokens or not target_tokens:
+        return False
+    return candidate_tokens <= target_tokens or target_tokens <= candidate_tokens
 
 
 def _has_keyword(text: str, keyword: str) -> bool:

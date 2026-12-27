@@ -135,7 +135,8 @@ calculates the score. Must-haves are weighted at 60 points, nice-to-haves at 20,
 and location at 10. Partial evidence earns half credit, unsupported requirements earn none, and
 missing must-haves reduce their category score rather than applying a blanket score cap. Only
 available factors count toward the final percentage. Remote roles receive full location credit;
-otherwise location is scored only when both sides provide comparable locations. The response
+otherwise location is scored when both sides name the same place, including a city with or without
+its country or region. The response
 includes the per-requirement assessment, cited profile evidence, gaps, and factor explanations.
 Scores are estimates, not hiring decisions; verify the evidence yourself.
 
