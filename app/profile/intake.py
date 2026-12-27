@@ -29,7 +29,7 @@ class _BlockContainer(Protocol):
     def iter_inner_content(self) -> Iterable[Paragraph | Table]: ...
 
 
-class _HeaderBlock(_BlockContainer, Protocol):
+class _HeaderFooterBlock(_BlockContainer, Protocol):
     @property
     def is_linked_to_previous(self) -> bool: ...
 
@@ -139,24 +139,36 @@ def _extract_docx(data: bytes) -> tuple[None, str]:
 
     chunks = _header_lines(document)
     chunks.extend(_container_lines(document))
+    chunks.extend(_footer_lines(document))
     return None, "\n".join(chunks)
 
 
 def _header_lines(document: DocumentType) -> list[str]:
+    return _section_part_lines(document, "header")
+
+
+def _footer_lines(document: DocumentType) -> list[str]:
+    return _section_part_lines(document, "footer")
+
+
+def _section_part_lines(document: DocumentType, part: str) -> list[str]:
     lines: list[str] = []
     seen: set[str] = set()
     odd_and_even = bool(document.settings.odd_and_even_pages_header_footer)
     for index, section in enumerate(document.sections):
-        headers: list[_HeaderBlock] = []
+        blocks: list[_HeaderFooterBlock] = []
         if section.different_first_page_header_footer:
-            headers.append(cast(_HeaderBlock, section.first_page_header))
-        headers.append(cast(_HeaderBlock, section.header))
+            first = section.first_page_header if part == "header" else section.first_page_footer
+            blocks.append(cast(_HeaderFooterBlock, first))
+        default = section.header if part == "header" else section.footer
+        blocks.append(cast(_HeaderFooterBlock, default))
         if odd_and_even:
-            headers.append(cast(_HeaderBlock, section.even_page_header))
-        for header in headers:
-            if index > 0 and header.is_linked_to_previous:
+            even = section.even_page_header if part == "header" else section.even_page_footer
+            blocks.append(cast(_HeaderFooterBlock, even))
+        for block in blocks:
+            if index > 0 and block.is_linked_to_previous:
                 continue
-            for line in _container_lines(header):
+            for line in _container_lines(block):
                 if line not in seen:
                     seen.add(line)
                     lines.append(line)

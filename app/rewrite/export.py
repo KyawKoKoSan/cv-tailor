@@ -41,6 +41,7 @@ _PDF_FONTS = (
         "NotoSansDevanagari-Regular.ttf",
         "NotoSansDevanagari-Bold.ttf",
     ),
+    ("CvCJK", "CvCJK-Bold", "NotoSansCJK-Regular.ttf", "NotoSansCJK-Bold.ttf"),
 )
 _FONT_LOCK = Lock()
 _fonts_ready = False
