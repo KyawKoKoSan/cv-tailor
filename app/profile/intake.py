@@ -7,17 +7,31 @@ import os
 import re
 import uuid
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from typing import Protocol, cast
 
 from docx import Document
+from docx.document import Document as DocumentType
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 
 from app.profile.errors import IntakeError
 from app.profile.pdf_text import extract_pdf_text
 
 MAX_BYTES = 15 * 1024 * 1024
 MAX_TEXT_CHARS = 20_000
+
+
+class _BlockContainer(Protocol):
+    def iter_inner_content(self) -> Iterable[Paragraph | Table]: ...
+
+
+class _HeaderBlock(_BlockContainer, Protocol):
+    @property
+    def is_linked_to_previous(self) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -123,17 +137,60 @@ def _extract_docx(data: bytes) -> tuple[None, str]:
     except Exception as exc:
         raise IntakeError(400, "This Word file could not be read.") from exc
 
-    chunks: list[str] = []
-    for paragraph in document.paragraphs:
-        line = paragraph.text.strip()
-        if line:
-            chunks.append(line)
-    for table in document.tables:
-        for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-            if cells:
-                chunks.append(" | ".join(cells))
+    chunks = _header_lines(document)
+    chunks.extend(_container_lines(document))
     return None, "\n".join(chunks)
+
+
+def _header_lines(document: DocumentType) -> list[str]:
+    lines: list[str] = []
+    seen: set[str] = set()
+    odd_and_even = bool(document.settings.odd_and_even_pages_header_footer)
+    for index, section in enumerate(document.sections):
+        headers: list[_HeaderBlock] = []
+        if section.different_first_page_header_footer:
+            headers.append(cast(_HeaderBlock, section.first_page_header))
+        headers.append(cast(_HeaderBlock, section.header))
+        if odd_and_even:
+            headers.append(cast(_HeaderBlock, section.even_page_header))
+        for header in headers:
+            if index > 0 and header.is_linked_to_previous:
+                continue
+            for line in _container_lines(header):
+                if line not in seen:
+                    seen.add(line)
+                    lines.append(line)
+    return lines
+
+
+def _container_lines(container: _BlockContainer) -> list[str]:
+    lines: list[str] = []
+    for block in container.iter_inner_content():
+        if isinstance(block, Paragraph):
+            line = block.text.strip()
+            if line:
+                lines.append(line)
+        else:
+            lines.extend(_table_lines(block))
+    return lines
+
+
+def _table_lines(table: Table) -> list[str]:
+    lines: list[str] = []
+    for row in table.rows:
+        cells: list[str] = []
+        seen: list[int] = []
+        for cell in row.cells:
+            marker = id(cell._element)  # pyright: ignore[reportPrivateUsage]
+            if marker in seen:
+                continue
+            seen.append(marker)
+            text = " ".join(_container_lines(cell)).strip()
+            if text:
+                cells.append(text)
+        if cells:
+            lines.append(" | ".join(cells))
+    return lines
 
 
 def _cap_text(text: str) -> str:

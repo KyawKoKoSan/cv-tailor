@@ -69,7 +69,8 @@ curl -X POST http://127.0.0.1:8000/profile/<profile_id>/extract
 ```
 
 PDF extraction sends the extracted text and rendered page images together so the model can use
-the visual layout to associate fields. DOCX extraction sends its extracted text. The response is
+the visual layout to associate fields. DOCX extraction sends header text and body text, with
+tables kept in document order. The response is
 an unconfirmed draft saved in SQLite and beside the uploaded source as `profile_draft.json`;
 `evidence_checks` shows whether each quote appears in the extracted text and whether the
 extracted value appears in that quote. `text_verified` is `null` when the quote comes from a PDF
