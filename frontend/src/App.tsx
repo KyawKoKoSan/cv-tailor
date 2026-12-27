@@ -337,6 +337,11 @@ function App() {
     if (pinned) void restoreLatestInputs()
   }
 
+  /** Switch workspace views without discarding an open CV or its unsaved edits. */
+  function openView(next: View) {
+    setView(next)
+  }
+
   async function restoreLatestInputs() {
     const profileKey = currentRef.current.profileId
     const jobKey = currentRef.current.activeJobId
@@ -675,16 +680,16 @@ function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setView('overview') }}>
+        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); openView('overview') }}>
           <span className="brand-mark"><FileCheck2 size={19} strokeWidth={2.2} /></span>
           <span className="brand-name">CV<span>tailor</span></span>
         </a>
         <div className="nav-caption">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
-          <NavButton icon={<Gauge />} label="Overview" active={view === 'overview'} onClick={() => setView('overview')} />
-          <NavButton icon={<UserRound />} label="Your profile" active={view === 'profile'} onClick={() => setView('profile')} />
-          <NavButton icon={<BriefcaseBusiness />} label="Target roles" active={view === 'jobs'} onClick={() => setView('jobs')} />
-          <NavButton icon={<ClipboardCheck />} label="Applications" active={view === 'applications'} onClick={() => setView('applications')} count={applications.length} />
+          <NavButton icon={<Gauge />} label="Overview" active={view === 'overview'} onClick={() => openView('overview')} />
+          <NavButton icon={<UserRound />} label="Your profile" active={view === 'profile'} onClick={() => openView('profile')} />
+          <NavButton icon={<BriefcaseBusiness />} label="Target roles" active={view === 'jobs'} onClick={() => openView('jobs')} />
+          <NavButton icon={<ClipboardCheck />} label="Applications" active={view === 'applications'} onClick={() => openView('applications')} count={applications.length} />
         </nav>
         <div className="sidebar-spacer" />
         <div className="privacy-card">
@@ -721,17 +726,17 @@ function App() {
               </p>
             </div>
             {view !== 'overview' && (
-              <button type="button" className="button button-quiet" onClick={() => setView('overview')}>
+              <button type="button" className="button button-quiet" onClick={() => openView('overview')}>
                 <ArrowLeft size={16} /> Back to overview
               </button>
             )}
           </div>
 
           <WorkflowProgress steps={steps} activeStep={activeStep} onSelect={(step) => {
-            if (step === 'profile') setView('profile')
-            else if (step === 'job') setView('jobs')
-            else if (step === 'match') setView('jobs')
-            else if (step === 'draft') setView('jobs')
+            if (step === 'profile') openView('profile')
+            else if (step === 'job') openView('jobs')
+            else if (step === 'match') openView('jobs')
+            else if (step === 'draft') openView('jobs')
           }} />
 
           {error && <div className="alert alert-error" role="alert"><X size={18} /><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button></div>}
@@ -742,13 +747,14 @@ function App() {
               profileConfirmed={profileConfirmed}
               profileName={profile?.full_name?.value ?? ''}
               activeJob={currentJob}
+              savedJobs={savedJobs}
               applications={applications}
               steps={steps}
               batch={batch}
               busy={busy}
-              onOpenProfile={() => setView('profile')}
-              onOpenJobs={() => setView('jobs')}
-              onOpenApplications={() => setView('applications')}
+              onOpenProfile={() => openView('profile')}
+              onOpenJobs={() => openView('jobs')}
+              onOpenApplications={() => openView('applications')}
             />
           )}
 
@@ -762,7 +768,7 @@ function App() {
               onUpload={(file) => run('upload', () => uploadCv(file))}
               onExtract={() => run('extract-profile', extractProfile)}
               onConfirm={() => run('confirm-profile', confirmProfile)}
-              onContinue={() => setView('jobs')}
+              onContinue={() => openView('jobs')}
             />
           )}
 
@@ -800,7 +806,7 @@ function App() {
               onApproveClaim={(path) => run(`approve-claim-${path}`, () => approveUncertainClaim(path))}
               onQueueBatch={() => run('batch', queueBatch)}
               onAddApplication={() => run('application', addApplication)}
-              onOpenApplications={() => setView('applications')}
+              onOpenApplications={() => openView('applications')}
             />
           )}
 
@@ -881,6 +887,7 @@ function Overview({
   profileConfirmed,
   profileName,
   activeJob,
+  savedJobs,
   applications,
   steps,
   batch,
@@ -892,6 +899,7 @@ function Overview({
   profileConfirmed: boolean
   profileName: string
   activeJob?: SavedJob
+  savedJobs: SavedJob[]
   applications: Application[]
   steps: Array<{ key: string; label: string; done: boolean }>
   batch: Batch | null
@@ -970,13 +978,16 @@ function Overview({
             <BatchProgress batch={batch} compact />
           ) : applications.length ? (
             <div className="activity-list">
-              {applications.slice(0, 3).map((application) => (
-                <div className="activity-row" key={application.application_id}>
-                  <span className="activity-symbol"><FileText size={16} /></span>
-                  <span className="activity-text"><strong>{activeJob?.id === application.job_id ? activeJob.title : 'Job application'}</strong><small>{displayLabel(application.status)} · Match {application.match_score}%</small></span>
-                  <StatusPill value={application.status} />
-                </div>
-              ))}
+              {applications.slice(0, 3).map((application) => {
+                const saved = savedJobs.find((entry) => entry.id === application.job_id)
+                return (
+                  <div className="activity-row" key={application.application_id}>
+                    <span className="activity-symbol"><FileText size={16} /></span>
+                    <span className="activity-text"><strong>{saved?.title ?? 'Tracked role'}</strong><small>{displayLabel(application.status)} · Match {application.match_score}%</small></span>
+                    <StatusPill value={application.status} />
+                  </div>
+                )
+              })}
             </div>
           ) : (
             <div className="empty-activity"><span className="empty-illustration"><FileText size={22} /></span><strong>No applications yet</strong><span>Your tailored roles and progress will show up here.</span></div>

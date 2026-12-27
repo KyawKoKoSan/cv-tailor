@@ -267,10 +267,10 @@ accepted before a queue failure may still process. Batch work is not run synchro
 
 ## Phase 11: LLM usage records
 
-Every model request for profile extraction, job extraction, match scoring, and CV drafting records its operation,
-requested/returned model, provider-reported input/output tokens, latency, success/error outcome,
-and error type in SQLite. Prompts, CV/job text, and model responses are not copied into usage
-records. Schema-correction retries are recorded as separate model calls.
+Every model request for profile extraction, job extraction, match scoring, CV drafting, and claim
+verification records its operation, requested/returned model, provider-reported input/output tokens,
+latency, success/error outcome, and error type in SQLite. Prompts, CV/job text, and model responses
+are not copied into usage records. Schema-correction retries are recorded as separate model calls.
 
 Cost is estimated only when both provider-specific rates are configured in USD per million tokens:
 
