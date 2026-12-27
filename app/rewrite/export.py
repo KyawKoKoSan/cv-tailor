@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import unicodedata
 from html import escape
 from io import BytesIO
+from pathlib import Path
+from threading import Lock
 
 from docx import Document
 from docx.document import Document as DocumentType
@@ -14,6 +17,8 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     Flowable,
@@ -25,6 +30,20 @@ from reportlab.platypus import (
 from app.rewrite.schemas import CvDocument
 
 _SECTION_COLOR = "234E70"
+_FONT_DIR = Path(__file__).resolve().parent / "fonts"
+_PDF_FONTS = (
+    ("CvSans", "CvSans-Bold", "NotoSans-Regular.ttf", "NotoSans-Bold.ttf"),
+    ("CvThai", "CvThai-Bold", "NotoSansThai-Regular.ttf", "NotoSansThai-Bold.ttf"),
+    ("CvMyanmar", "CvMyanmar-Bold", "NotoSansMyanmar-Regular.ttf", "NotoSansMyanmar-Bold.ttf"),
+    (
+        "CvDevanagari",
+        "CvDevanagari-Bold",
+        "NotoSansDevanagari-Regular.ttf",
+        "NotoSansDevanagari-Bold.ttf",
+    ),
+)
+_FONT_LOCK = Lock()
+_fonts_ready = False
 
 
 def export_docx(document: CvDocument) -> bytes:
@@ -100,12 +119,13 @@ def export_docx(document: CvDocument) -> bytes:
 
 
 def export_pdf(document: CvDocument) -> bytes:
+    _ensure_pdf_fonts()
     output = BytesIO()
     styles = getSampleStyleSheet()
     name_style = ParagraphStyle(
         "CvName",
         parent=styles["Title"],
-        fontName="Helvetica-Bold",
+        fontName="CvSans-Bold",
         fontSize=20,
         leading=24,
         textColor=colors.HexColor(f"#{_SECTION_COLOR}"),
@@ -115,13 +135,14 @@ def export_pdf(document: CvDocument) -> bytes:
     contact_style = ParagraphStyle(
         "CvContact",
         parent=styles["Normal"],
+        fontName="CvSans",
         alignment=TA_CENTER,
         spaceAfter=10,
     )
     section_style = ParagraphStyle(
         "CvSection",
         parent=styles["Heading2"],
-        fontName="Helvetica-Bold",
+        fontName="CvSans-Bold",
         fontSize=12,
         leading=14,
         textColor=colors.HexColor(f"#{_SECTION_COLOR}"),
@@ -132,7 +153,7 @@ def export_pdf(document: CvDocument) -> bytes:
     role_style = ParagraphStyle(
         "CvRole",
         parent=styles["Normal"],
-        fontName="Helvetica-Bold",
+        fontName="CvSans-Bold",
         spaceBefore=3,
         spaceAfter=2,
         keepWithNext=True,
@@ -140,6 +161,7 @@ def export_pdf(document: CvDocument) -> bytes:
     body_style = ParagraphStyle(
         "CvBody",
         parent=styles["BodyText"],
+        fontName="CvSans",
         fontSize=9.5,
         leading=12,
         spaceAfter=3,
@@ -152,33 +174,39 @@ def export_pdf(document: CvDocument) -> bytes:
         bulletIndent=0,
     )
     story: list[Flowable] = [
-        Paragraph(escape(document.full_name.text), name_style),
+        Paragraph(_pdf_markup(document.full_name.text, bold=True), name_style),
     ]
     if document.location:
-        story.append(Paragraph(escape(document.location.text), contact_style))
+        story.append(Paragraph(_pdf_markup(document.location.text), contact_style))
     contact_details = _contact_details(document)
     if contact_details:
-        story.append(Paragraph(" · ".join(escape(item) for item in contact_details), contact_style))
+        story.append(
+            Paragraph(" · ".join(_pdf_markup(item) for item in contact_details), contact_style)
+        )
     if document.summary:
         _pdf_section(story, "Professional Summary", section_style)
-        story.append(Paragraph(escape(document.summary.text), body_style))
+        story.append(Paragraph(_pdf_markup(document.summary.text), body_style))
     if document.skills:
         _pdf_section(story, "Skills", section_style)
-        skills = " • ".join(escape(item.text) for item in document.skills)
+        skills = " • ".join(_pdf_markup(item.text) for item in document.skills)
         story.append(Paragraph(skills, body_style))
     if document.experience:
         _pdf_section(story, "Experience", section_style)
         for item in document.experience:
-            heading = f"{escape(item.title.text)} | {escape(item.company.text)}"
+            heading = (
+                f"{_pdf_markup(item.title.text, bold=True)} | "
+                f"{_pdf_markup(item.company.text, bold=True)}"
+            )
             dates = _date_range(
                 item.start_date.text if item.start_date else None,
                 item.end_date.text if item.end_date else None,
             )
             if dates:
-                heading += f" <font name='Helvetica'>| {escape(dates)}</font>"
+                heading += f" | {_pdf_markup(dates)}"
             block: list[Flowable] = [Paragraph(heading, role_style)]
             block.extend(
-                Paragraph(f"&#8226; {escape(bullet.text)}", bullet_style) for bullet in item.bullets
+                Paragraph(f"&#8226; {_pdf_markup(bullet.text)}", bullet_style)
+                for bullet in item.bullets
             )
             story.append(KeepTogether(block))
     for heading, items in (
@@ -189,13 +217,15 @@ def export_pdf(document: CvDocument) -> bytes:
     ):
         if items:
             _pdf_section(story, heading, section_style)
-            story.extend(Paragraph(f"&#8226; {escape(item.text)}", bullet_style) for item in items)
+            story.extend(
+                Paragraph(f"&#8226; {_pdf_markup(item.text)}", bullet_style) for item in items
+            )
     if document.education:
         _pdf_section(story, "Education", section_style)
-        story.extend(Paragraph(escape(item.text), body_style) for item in document.education)
+        story.extend(Paragraph(_pdf_markup(item.text), body_style) for item in document.education)
     if document.languages:
         _pdf_section(story, "Languages", section_style)
-        languages = ", ".join(escape(item.text) for item in document.languages)
+        languages = ", ".join(_pdf_markup(item.text) for item in document.languages)
         story.append(Paragraph(languages, body_style))
 
     pdf = SimpleDocTemplate(
@@ -231,7 +261,78 @@ def _docx_heading(document: DocumentType, title: str) -> None:
 
 
 def _pdf_section(story: list[Flowable], title: str, style: ParagraphStyle) -> None:
-    story.append(Paragraph(escape(title), style))
+    story.append(Paragraph(_pdf_markup(title, bold=True), style))
+
+
+def _ensure_pdf_fonts() -> None:
+    global _fonts_ready
+    if _fonts_ready:
+        return
+    with _FONT_LOCK:
+        if _fonts_ready:
+            return
+        for regular_name, bold_name, regular_file, bold_file in _PDF_FONTS:
+            pdfmetrics.registerFont(  # pyright: ignore[reportUnknownMemberType]
+                TTFont(regular_name, str(_FONT_DIR / regular_file))
+            )
+            pdfmetrics.registerFont(  # pyright: ignore[reportUnknownMemberType]
+                TTFont(bold_name, str(_FONT_DIR / bold_file))
+            )
+            pdfmetrics.registerFontFamily(  # pyright: ignore[reportUnknownMemberType]
+                regular_name,
+                normal=regular_name,
+                bold=bold_name,
+                italic=regular_name,
+                boldItalic=bold_name,
+            )
+        _fonts_ready = True
+
+
+def _pdf_markup(text: str, *, bold: bool = False) -> str:
+    _ensure_pdf_fonts()
+    parts: list[str] = []
+    current_font: str | None = None
+    current: list[str] = []
+    for char in text:
+        font_name = _font_for_char(char, bold=bold, fallback=current_font)
+        if current_font is not None and font_name != current_font and current:
+            parts.append(_font_span(current_font, "".join(current)))
+            current = []
+        current_font = font_name
+        current.append(char)
+    if current_font is not None and current:
+        parts.append(_font_span(current_font, "".join(current)))
+    return "".join(parts)
+
+
+def _font_span(font_name: str, text: str) -> str:
+    return f"<font name='{font_name}'>{escape(text)}</font>"
+
+
+def _font_for_char(char: str, *, bold: bool, fallback: str | None) -> str:
+    if (
+        fallback is not None
+        and _font_has_glyph(fallback, char)
+        and (
+            char.isspace()
+            or unicodedata.combining(char)
+            or unicodedata.category(char).startswith("P")
+        )
+    ):
+        return fallback
+    for regular_name, bold_name, _regular_file, _bold_file in _PDF_FONTS:
+        font_name = bold_name if bold else regular_name
+        if _font_has_glyph(font_name, char):
+            return font_name
+    return "CvSans-Bold" if bold else "CvSans"
+
+
+def _font_has_glyph(font_name: str, char: str) -> bool:
+    font = pdfmetrics.getFont(font_name)
+    if not isinstance(font, TTFont):
+        return False
+    glyph = font.face.charToGlyph.get(ord(char), 0)
+    return glyph != 0
 
 
 def _date_range(start: str | None, end: str | None) -> str:

@@ -181,7 +181,9 @@ GET /cv/drafts/<draft_id>/export.pdf
 ```
 
 In the API docs, each download endpoint returns a file response. Exports use the same structured
-CV content and a consistent one-column layout. Edit and preview the tailored CV in the dashboard. The API also accepts edits through `PUT /cv/drafts/<draft_id>`.
+CV content and a consistent one-column layout. PDF export embeds Unicode fonts so names and other
+text in Latin, Thai, Myanmar, and Devanagari scripts stay readable. Edit and preview the tailored CV
+in the dashboard. The API also accepts edits through `PUT /cv/drafts/<draft_id>`.
 
 ## Phase 9: application tracking
 
