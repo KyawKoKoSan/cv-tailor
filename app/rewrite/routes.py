@@ -25,7 +25,6 @@ from app.rewrite.schemas import (
 from app.rewrite.store import get_draft, get_draft_versions, save_edited_draft
 from app.rewrite.verification import (
     blocked_claim_reviews,
-    validate_claim_sources,
     verify_claims,
 )
 
@@ -123,7 +122,7 @@ async def read_cv_draft_versions(draft_id: str) -> CvDraftVersionsResponse:
     response_model=CvDraftResponse,
     responses={
         404: {"description": "CV draft or its confirmed profile was not found"},
-        422: {"description": "Edited CV contains source paths not found in the confirmed profile"},
+        422: {"description": "Edited CV contains unsupported claims"},
         502: {"description": "The model provider failed to verify the claims"},
         503: {"description": "The model provider is not configured"},
     },
@@ -178,7 +177,7 @@ async def edit_cv_draft(draft_id: str, document: CvDocument) -> CvDraftResponse:
     response_model=CvDraftResponse,
     responses={
         404: {"description": "CV draft or its confirmed profile was not found"},
-        422: {"description": "CV contains unknown source paths"},
+        422: {"description": "CV contains unsupported claims"},
         502: {"description": "The model provider failed to verify the claims"},
         503: {"description": "The model provider is not configured"},
     },
@@ -194,12 +193,12 @@ async def verify_cv_draft(draft_id: str) -> CvDraftResponse:
             status_code=404,
             detail="The confirmed profile version used by this draft was not found.",
         )
-    violations = validate_claim_sources(current.document, profile.profile)
+    violations = validate_claims(current.document, profile.profile)
     if violations:
         raise HTTPException(
             status_code=422,
             detail={
-                "message": "CV contains source paths not found in the confirmed profile.",
+                "message": "CV contains claims that are not supported by the confirmed profile.",
                 "claim_violations": [item.model_dump() for item in violations],
             },
         )

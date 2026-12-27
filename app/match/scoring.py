@@ -517,8 +517,8 @@ def _location_factor(profile: ProfileExtract, job: JobExtract) -> tuple[ScoreFac
             "Location was not scored because the confirmed profile has no location.",
         )
 
-    target_tokens = _location_tokens(target)
-    candidate_tokens = _location_tokens(candidate)
+    target_tokens = _location_token_sequence(target)
+    candidate_tokens = _location_token_sequence(candidate)
     if not candidate_tokens:
         return (
             _unscored_factor(
@@ -638,18 +638,31 @@ def _keywords(text: str) -> frozenset[str]:
     )
 
 
+def _location_token_sequence(text: str) -> tuple[str, ...]:
+    tokens: list[str] = []
+    for token in _TOKEN_PATTERN.findall(text.casefold()):
+        if token not in _LOCATION_QUALIFIERS and token not in tokens:
+            tokens.append(token)
+    return tuple(tokens)
+
+
 def _location_tokens(text: str) -> frozenset[str]:
-    return frozenset(
-        token
-        for token in _TOKEN_PATTERN.findall(text.casefold())
-        if token not in _LOCATION_QUALIFIERS
-    )
+    return frozenset(_location_token_sequence(text))
 
 
-def _locations_match(candidate_tokens: frozenset[str], target_tokens: frozenset[str]) -> bool:
+def _locations_match(candidate_tokens: tuple[str, ...], target_tokens: tuple[str, ...]) -> bool:
     if not candidate_tokens or not target_tokens:
         return False
-    return candidate_tokens <= target_tokens or target_tokens <= candidate_tokens
+    candidate_set = frozenset(candidate_tokens)
+    target_set = frozenset(target_tokens)
+    if candidate_set == target_set:
+        return True
+    # A city may omit its country or region. A country or region alone is not the city.
+    if len(candidate_tokens) < len(target_tokens):
+        return target_tokens[: len(candidate_tokens)] == candidate_tokens
+    if len(target_tokens) < len(candidate_tokens):
+        return candidate_tokens[: len(target_tokens)] == target_tokens
+    return False
 
 
 def _has_keyword(text: str, keyword: str) -> bool:

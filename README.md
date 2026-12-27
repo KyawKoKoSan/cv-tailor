@@ -139,7 +139,7 @@ and location at 10. Partial evidence earns half credit, unsupported requirements
 missing must-haves reduce their category score rather than applying a blanket score cap. Only
 available factors count toward the final percentage. Remote roles receive full location credit;
 otherwise location is scored when both sides name the same place, including a city with or without
-its country or region. The response
+its country or region. A country or region alone does not match a city in that place. The response
 includes the per-requirement assessment, cited profile evidence, gaps, and factor explanations.
 Scores are estimates, not hiring decisions; verify the evidence yourself.
 
@@ -174,8 +174,9 @@ selected match metadata, and a unified diff against the confirmed profile. Retri
 To edit, copy the response's `document` object, update its `text` fields in JSON, and submit the
 whole document to `PUT /cv/drafts/<draft_id>`. Keep each claim's `source_paths` tied to facts in
 the confirmed profile. Each accepted edit is reverified in one request and saved as a new version.
-Recheck existing drafts with `POST /cv/drafts/<draft_id>/verify`. Explicitly approve an uncertain
-claim before export by posting `{"claim_paths":["summary"]}` to
+Recheck existing drafts with `POST /cv/drafts/<draft_id>/verify`. Recheck uses the same claim
+checks as save, so unsupported wording or numbers are rejected before the model is called.
+Explicitly approve an uncertain claim before export by posting `{"claim_paths":["summary"]}` to
 `/cv/drafts/<draft_id>/approve-uncertain`; approval is saved as a new version. Review history with
 `GET /cv/drafts/<draft_id>/versions`, or download the latest version using:
 
