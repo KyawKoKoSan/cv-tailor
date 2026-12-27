@@ -55,7 +55,7 @@ services:
       - ./frontend:/frontend
       - frontend-node-modules:/frontend/node_modules
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
     depends_on:
       api:
         condition: service_healthy

@@ -37,7 +37,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The dashboard is available at [http://127.0.0.1:8000](http://127.0.0.1:8000), and the API docs remain at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Compose mounts a
+The dashboard is available at [http://127.0.0.1:8000](http://127.0.0.1:8000), and the API docs remain at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Compose publishes that port on localhost only. Compose mounts a
 persistent volume shared by the API and worker for the SQLite database and uploaded files; Redis
 uses its own persistent volume. Stop the services with `docker compose down`; stored data remains
 in the volumes.
@@ -48,7 +48,7 @@ For development with automatic code updates, use the watched Docker stack:
 ./scripts/dev.sh
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite hot-reloads frontend edits, API edits
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). The development ports are also published on localhost only. Vite hot-reloads frontend edits, API edits
 are synced into the container and reloaded, and Python edits restart the worker. A worker restart
 can cancel an in-flight batch task, which may then be retried, so avoid editing code during active
 batch work. Changes to Python dependencies rebuild the API and worker; frontend dependency changes
