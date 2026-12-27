@@ -51,6 +51,8 @@ async def draft_cv(
         existing = get_draft(draft_id, version=1)
         if existing is not None:
             return existing
+    if profile.profile.full_name is None:
+        raise ValueError("Add a full name to the confirmed profile before drafting a CV.")
     messages = _messages(profile.profile, job, match)
     document: CvDocument | None = None
     violations: list[ClaimViolation] = []

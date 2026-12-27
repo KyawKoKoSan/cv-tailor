@@ -12,7 +12,8 @@ def redis_url() -> str:
 
 
 def item_timeout_seconds() -> int:
-    return _positive_setting("BATCH_ITEM_TIMEOUT_SECONDS", 120, allow_zero=False)
+    # A CV draft can make several model calls, and each call may take up to 90 seconds.
+    return _positive_setting("BATCH_ITEM_TIMEOUT_SECONDS", 600, allow_zero=False)
 
 
 def max_retries() -> int:

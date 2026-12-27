@@ -151,7 +151,8 @@ that exact, current evaluation.
 
 ## Phase 7: tailored CV draft
 
-Generate a tailored CV only from confirmed profile and reviewed job versions:
+Generate a tailored CV only from confirmed profile and reviewed job versions. The confirmed
+profile must include a full name:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/cv/drafts \
@@ -250,7 +251,7 @@ item reuses a job or draft it has already saved instead of creating a duplicate.
 
 Descriptions and profile/job references are stored in SQLite. SAQ receives only each batch item ID;
 it does not receive pasted job text or CV contents. Worker concurrency defaults to 3, each item has
-a 120-second timeout, and SAQ retries failures twice with backoff. These settings can be changed
+a 600-second timeout, and SAQ retries failures twice with backoff. These settings can be changed
 with `BATCH_WORKER_CONCURRENCY`, `BATCH_ITEM_TIMEOUT_SECONDS`, and `BATCH_MAX_RETRIES`.
 Submissions return `503` when Redis is unavailable; inspect the returned batch ID because items
 accepted before a queue failure may still process. Batch work is not run synchronously as a fallback.

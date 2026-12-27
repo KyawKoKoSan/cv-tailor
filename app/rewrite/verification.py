@@ -11,7 +11,7 @@ from openai.types.chat import (
     ChatCompletionSystemMessageParam,
     ChatCompletionUserMessageParam,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app import llm
 from app.profile.schemas import EvidenceText, ProfileExtract
@@ -214,20 +214,62 @@ async def verify_claims(document: CvDocument, profile: ProfileExtract) -> list[C
             ),
         ),
     ]
-    assessment = await llm.complete(
-        messages,
-        ClaimAssessmentBatch,
-        operation="claim_verification",
-    )
+    assessment = await _assess_claims(messages, model_items)
+    for (path, _), item in zip(model_items, assessment.claims, strict=True):
+        reviews_by_path[path] = ClaimReview(
+            path=path,
+            status=item.status,
+            explanation=item.explanation,
+            evidence_paths=item.evidence_paths,
+        )
+    return [reviews_by_path[path] for path, _ in items]
 
+
+async def _assess_claims(
+    messages: list[ChatCompletionMessageParam],
+    model_items: list[tuple[str, CvClaim]],
+) -> ClaimAssessmentBatch:
+    """Ask for one assessment per claim, retrying once when the reply cannot be used."""
+    for attempt in range(2):
+        try:
+            assessment = await llm.complete(
+                messages,
+                ClaimAssessmentBatch,
+                operation="claim_verification",
+            )
+            _validate_assessment(assessment, model_items)
+            return assessment
+        except ValidationError as exc:
+            problem = str(exc.errors(include_url=False))
+        except llm.LLMOutputError as exc:
+            problem = str(exc)
+        if attempt == 1:
+            raise llm.LLMOutputError(
+                "The model returned claim checks that could not be tied to the CV claims."
+            )
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Correct the claim checks and return the complete structured response. "
+                    f"Validation issues: {problem}"
+                ),
+            }
+        )
+    raise llm.LLMOutputError("The model did not return claim checks.")
+
+
+def _validate_assessment(
+    assessment: ClaimAssessmentBatch,
+    model_items: list[tuple[str, CvClaim]],
+) -> None:
     expected_indices = list(range(len(model_items)))
     actual_indices = [item.claim_index for item in assessment.claims]
     if actual_indices != expected_indices:
         raise llm.LLMOutputError(
             "The model did not verify every CV claim exactly once in the expected order."
         )
-
-    for (path, claim), item in zip(model_items, assessment.claims, strict=True):
+    for (_, claim), item in zip(model_items, assessment.claims, strict=True):
         if len(item.evidence_paths) != len(set(item.evidence_paths)):
             raise llm.LLMOutputError("The model repeated a profile evidence path.")
         if set(item.evidence_paths) - set(claim.source_paths):
@@ -236,13 +278,6 @@ async def verify_claims(document: CvDocument, profile: ProfileExtract) -> list[C
             raise llm.LLMOutputError(
                 "Supported or contradicted claims must cite at least one profile fact."
             )
-        reviews_by_path[path] = ClaimReview(
-            path=path,
-            status=item.status,
-            explanation=item.explanation,
-            evidence_paths=item.evidence_paths,
-        )
-    return [reviews_by_path[path] for path, _ in items]
 
 
 def profile_evidence_by_path(profile: ProfileExtract) -> dict[str, EvidenceText]:

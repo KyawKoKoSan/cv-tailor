@@ -28,13 +28,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const body = await response.json() as { detail?: unknown }
       if (typeof body.detail === 'string') message = body.detail
-      else if (body.detail) message = JSON.stringify(body.detail)
+      else if (body.detail) message = readableDetail(body.detail)
     } catch {
       // Keep the HTTP status when the server does not return JSON.
     }
     throw new ApiError(message, response.status)
   }
   return response.json() as Promise<T>
+}
+
+function readableDetail(detail: unknown): string {
+  if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
+    const violations = 'claim_violations' in detail && Array.isArray(detail.claim_violations)
+      ? detail.claim_violations.flatMap((item) =>
+          item && typeof item === 'object' && 'message' in item && typeof item.message === 'string'
+            ? [item.message]
+            : [],
+        )
+      : []
+    return violations.length ? `${detail.message} ${violations.join(' ')}` : detail.message
+  }
+  return JSON.stringify(detail)
 }
 
 function jsonBody(value: unknown): RequestInit {
