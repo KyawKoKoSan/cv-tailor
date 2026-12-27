@@ -1555,8 +1555,24 @@
   line-height: 1.6;
 }
 
+.job-draft-list {
+  display: grid;
+  gap: 14px;
+}
+
+.job-draft-remove {
+  margin-left: 8px;
+}
+
 .job-submit-row {
   margin-top: 10px;
+}
+
+.job-submit-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .saved-roles {
@@ -3137,7 +3153,9 @@
   }
 
   .form-actions .button,
-  .confirmed-next .button {
+  .confirmed-next .button,
+  .job-submit-actions,
+  .job-submit-actions .button {
     width: 100%;
   }
 

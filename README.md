@@ -102,6 +102,10 @@ copied directly from the confirmed profile into the CV. `DATABASE_URL` defaults 
 
 ## Phase 5: paste and extract a job
 
+In the dashboard, paste one or more job descriptions on Target roles. Use **Add job** for each
+extra description, then extract. One job is extracted immediately. Two or more jobs are queued
+for background extraction, and each finished role appears in Saved roles for review.
+
 Submit a pasted job description to create an evidence-backed, unconfirmed job draft:
 
 ```bash
@@ -234,7 +238,8 @@ uv run --env-file .env python -m saq app.batches.worker.settings
 uv run --env-file .env uvicorn app.main:app --reload
 ```
 
-Queue multiple job descriptions for extraction (1–25 descriptions, each 20–40,000 characters):
+The dashboard uses this endpoint when you extract two or more pasted jobs. Queue multiple job
+descriptions for extraction (1–25 descriptions, each 20–40,000 characters):
 
 ```bash
 curl -X POST http://127.0.0.1:8000/batches/job-extractions \

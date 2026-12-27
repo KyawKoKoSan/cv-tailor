@@ -151,12 +151,12 @@ function App() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [jobText, setJobText] = useState('')
-  const [batchText, setBatchText] = useState('')
+  const [jobTexts, setJobTexts] = useState([''])
   // Updated during render, so a response can tell whether the user has since moved on.
   const currentRef = useRef({ profileId, activeJobId, draft, draftEdits, job })
   const viewingPinnedDraft = useRef(false)
   const importedBatchJobs = useRef(new Set<string>())
+  const selectImportedJob = useRef(false)
 
   const currentJob = savedJobs.find((saved) => saved.id === activeJobId)
   const steps = useMemo(() => [
@@ -308,6 +308,12 @@ function App() {
             localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
             return updated
           })
+          if (selectImportedJob.current) {
+            selectImportedJob.current = false
+            if (!selectJob(jobId)) {
+              setNotice('Roles extracted and saved. Your unsaved CV edits are still open.')
+            }
+          }
         }).catch((caught: unknown) => {
           importedBatchJobs.current.delete(jobId)
           setError(`Could not load a completed batch role: ${errorMessage(caught)}`)
@@ -475,23 +481,47 @@ function App() {
     showDraft(null)
   }
 
-  async function extractJob() {
-    const result = await api.extractJob(jobText)
-    const title = result.job.title?.value ?? 'Untitled role'
-    const company = result.job.company?.value ?? 'Company not listed'
-    const saved = { id: result.job_id, title, company }
-    setSavedJobs((old) => {
-      const updated = [saved, ...old.filter((entry) => entry.id !== saved.id)]
-      localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
-      return updated
-    })
-    if (!selectJob(saved.id)) {
-      setNotice('Role extracted and saved. Your unsaved CV edits are still open.')
+  async function extractJobs() {
+    const descriptions = jobTexts.map((text) => text.trim()).filter(Boolean)
+    if (descriptions.length < 1) throw new Error('Add at least one job description.')
+    if (descriptions.length > 25) throw new Error('Extract at most 25 job descriptions at a time.')
+    const shortIndex = descriptions.findIndex((text) => text.length < 20)
+    if (shortIndex !== -1) {
+      throw new Error(`Job description ${shortIndex + 1} must be at least 20 characters.`)
+    }
+    const longIndex = descriptions.findIndex((text) => text.length > 40_000)
+    if (longIndex !== -1) {
+      throw new Error(`Job description ${longIndex + 1} must be at most 40,000 characters.`)
+    }
+    if (descriptions.length === 1) {
+      const result = await api.extractJob(descriptions[0])
+      const title = result.job.title?.value ?? 'Untitled role'
+      const company = result.job.company?.value ?? 'Company not listed'
+      const saved = { id: result.job_id, title, company }
+      setSavedJobs((old) => {
+        const updated = [saved, ...old.filter((entry) => entry.id !== saved.id)]
+        localStorage.setItem(JOBS_KEY, JSON.stringify(updated))
+        return updated
+      })
+      setJobTexts([''])
+      if (!selectJob(saved.id)) {
+        setNotice('Role extracted and saved. Your unsaved CV edits are still open.')
+        return
+      }
+      setJob(result.job)
+      setJobConfirmed(false)
+      setNotice('Job details extracted. Review requirements and classifications before confirming.')
       return
     }
-    setJob(result.job)
-    setJobConfirmed(false)
-    setNotice('Job details extracted. Review requirements and classifications before confirming.')
+    const result = await api.submitJobBatch(descriptions)
+    const tracked = readTrackedBatchIds()
+    if (!tracked.includes(result.batch_id)) writeTrackedBatchIds([result.batch_id, ...tracked])
+    setBatch(result)
+    setWatchedBatches((old) => [result, ...old.filter((item) => item.batch_id !== result.batch_id)])
+    localStorage.setItem(BATCH_KEY, result.batch_id)
+    setJobTexts([''])
+    selectImportedJob.current = true
+    setNotice(`${result.total_items} job descriptions added to the extraction queue.`)
   }
 
   async function confirmJob() {
@@ -568,28 +598,6 @@ function App() {
     if (currentRef.current.draft?.draft_id !== draft.draft_id) return
     setDraft(result)
     setNotice(`Uncertain claim approved as version ${result.version}.`)
-  }
-
-  async function queueBatch() {
-    const descriptions = batchText.split(/^\s*---\s*$/m).map((text) => text.trim()).filter(Boolean)
-    if (descriptions.length < 1) throw new Error('Add at least one job description.')
-    if (descriptions.length > 25) throw new Error('Queue at most 25 job descriptions at a time.')
-    const shortIndex = descriptions.findIndex((text) => text.length < 20)
-    if (shortIndex !== -1) {
-      throw new Error(`Job description ${shortIndex + 1} must be at least 20 characters.`)
-    }
-    const longIndex = descriptions.findIndex((text) => text.length > 40_000)
-    if (longIndex !== -1) {
-      throw new Error(`Job description ${longIndex + 1} must be at most 40,000 characters.`)
-    }
-    const result = await api.submitJobBatch(descriptions)
-    const tracked = readTrackedBatchIds()
-    if (!tracked.includes(result.batch_id)) writeTrackedBatchIds([result.batch_id, ...tracked])
-    setBatch(result)
-    setWatchedBatches((old) => [result, ...old.filter((item) => item.batch_id !== result.batch_id)])
-    localStorage.setItem(BATCH_KEY, result.batch_id)
-    setBatchText('')
-    setNotice(`${result.total_items} job description${result.total_items === 1 ? '' : 's'} added to the background queue.`)
   }
 
   async function openLinkedDraft(application: Application) {
@@ -774,8 +782,8 @@ function App() {
 
           {view === 'jobs' && (
             <JobsPage
-              jobText={jobText}
-              setJobText={setJobText}
+              jobTexts={jobTexts}
+              setJobTexts={setJobTexts}
               savedJobs={savedJobs}
               activeJobId={activeJobId}
               job={job}
@@ -785,12 +793,10 @@ function App() {
               match={match}
               matchHistory={matchHistory}
               draft={draft}
-              batchText={batchText}
-              setBatchText={setBatchText}
               batch={batch}
               busy={busy}
               onSelectJob={selectJob}
-              onExtractJob={() => run('extract-job', extractJob)}
+              onExtractJobs={() => run(jobTexts.filter((text) => text.trim()).length > 1 ? 'batch' : 'extract-job', extractJobs)}
               onJobChange={changeJob}
               onConfirmJob={() => run('confirm-job', confirmJob)}
               onMatch={() => run('match', calculateMatch)}
@@ -804,7 +810,6 @@ function App() {
               onSaveDraft={(document) => run('save-draft', () => saveDraft(document))}
               onVerifyDraft={() => run('verify-claims', verifyDraft)}
               onApproveClaim={(path) => run(`approve-claim-${path}`, () => approveUncertainClaim(path))}
-              onQueueBatch={() => run('batch', queueBatch)}
               onAddApplication={() => run('application', addApplication)}
               onOpenApplications={() => openView('applications')}
             />
@@ -1356,9 +1361,20 @@ function EvidenceInput({
   )
 }
 
+function filledJobDescriptions(jobTexts: string[]): string[] {
+  return jobTexts.map((text) => text.trim()).filter(Boolean)
+}
+
+function jobDraftsReady(jobTexts: string[]): boolean {
+  const descriptions = filledJobDescriptions(jobTexts)
+  return descriptions.length > 0
+    && descriptions.length <= 25
+    && descriptions.every((text) => text.length >= 20 && text.length <= 40_000)
+}
+
 function JobsPage({
-  jobText,
-  setJobText,
+  jobTexts,
+  setJobTexts,
   savedJobs,
   activeJobId,
   job,
@@ -1369,12 +1385,10 @@ function JobsPage({
   matchHistory,
   draft,
   draftEdits,
-  batchText,
-  setBatchText,
   batch,
   busy,
   onSelectJob,
-  onExtractJob,
+  onExtractJobs,
   onJobChange,
   onConfirmJob,
   onMatch,
@@ -1384,12 +1398,11 @@ function JobsPage({
   onSaveDraft,
   onVerifyDraft,
   onApproveClaim,
-  onQueueBatch,
   onAddApplication,
   onOpenApplications,
 }: {
-  jobText: string
-  setJobText: (value: string) => void
+  jobTexts: string[]
+  setJobTexts: (value: string[] | ((current: string[]) => string[])) => void
   savedJobs: SavedJob[]
   activeJobId: string
   job: Job | null
@@ -1400,12 +1413,10 @@ function JobsPage({
   matchHistory: MatchResult[]
   draft: CvDraft | null
   draftEdits: CvDocument | null
-  batchText: string
-  setBatchText: (value: string) => void
   batch: Batch | null
   busy: string
   onSelectJob: (id: string) => void
-  onExtractJob: () => void
+  onExtractJobs: () => void
   onJobChange: (job: Job) => void
   onConfirmJob: () => void
   onMatch: () => void
@@ -1415,28 +1426,49 @@ function JobsPage({
   onSaveDraft: (document: CvDocument) => void
   onVerifyDraft: () => void
   onApproveClaim: (path: string) => void
-  onQueueBatch: () => void
   onAddApplication: () => void
   onOpenApplications: () => void
 }) {
   const displayedMatch = match ?? matchHistory[0] ?? null
+  const readyCount = filledJobDescriptions(jobTexts).length
+  const extracting = busy === 'extract-job' || busy === 'batch'
   return (
     <div className="jobs-layout">
       <section className="panel main-panel">
         <div className="section-title-row">
           <div className="section-icon sand-icon"><BriefcaseBusiness size={19} /></div>
-          <div><p className="eyebrow">STEP 02 · THE OPPORTUNITY</p><h2>Find your next role</h2><p className="section-description">Paste a job description to see what the role is asking for.</p></div>
+          <div><p className="eyebrow">STEP 02 · THE OPPORTUNITY</p><h2>Find your next role</h2><p className="section-description">Paste one or more job descriptions. Add another box for each extra role.</p></div>
         </div>
         <div className="privacy-note"><Sparkles size={16} /><span>Extraction and semantic matching send job criteria and confirmed profile facts to your configured AI provider. Instructions in the posting are treated as untrusted content.</span></div>
-        <div className="input-label-row"><label htmlFor="job-description" className="field-label">Job description</label><span>{jobText.length.toLocaleString()} / 40,000</span></div>
-        <textarea id="job-description" className="job-textarea" placeholder="Paste the full job description here…" value={jobText} maxLength={40000} onChange={(event) => setJobText(event.target.value)} />
-        <div className="form-actions job-submit-row">
-          <span className="form-hint">Long descriptions work best. Include responsibilities and requirements.</span>
-          <button type="button" className="button button-primary" onClick={onExtractJob} disabled={Boolean(busy) || jobText.trim().length < 20}>
-            {busy === 'extract-job' ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
-            Extract role
-          </button>
+        <div className="job-draft-list">
+          {jobTexts.map((jobText, index) => (
+            <div className="job-draft" key={`job-draft-${index}`}>
+              <div className="input-label-row">
+                <label htmlFor={`job-description-${index}`} className="field-label">Job description {index + 1}</label>
+                <span>{jobText.length.toLocaleString()} / 40,000</span>
+                {jobTexts.length > 1 && (
+                  <button type="button" className="text-button job-draft-remove" disabled={Boolean(busy)} onClick={() => setJobTexts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                    Remove
+                  </button>
+                )}
+              </div>
+              <textarea id={`job-description-${index}`} className="job-textarea" placeholder="Paste the full job description here…" value={jobText} maxLength={40000} onChange={(event) => setJobTexts((current) => current.map((text, itemIndex) => itemIndex === index ? event.target.value : text))} />
+            </div>
+          ))}
         </div>
+        <div className="form-actions job-submit-row">
+          <span className="form-hint">{readyCount > 1 ? `${readyCount} jobs ready. ` : ''}Long descriptions work best. Include responsibilities and requirements.</span>
+          <div className="job-submit-actions">
+            <button type="button" className="button button-outline" disabled={Boolean(busy) || jobTexts.length >= 25} onClick={() => setJobTexts((current) => current.length >= 25 ? current : [...current, ''])}>
+              <Plus size={16} /> Add job
+            </button>
+            <button type="button" className="button button-primary" onClick={onExtractJobs} disabled={Boolean(busy) || !jobDraftsReady(jobTexts)}>
+              {extracting ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
+              {readyCount > 1 ? 'Extract roles' : 'Extract role'}
+            </button>
+          </div>
+        </div>
+        {batch?.operation === 'job_extraction' && <BatchProgress batch={batch} />}
 
         {savedJobs.length > 0 && (
           <div className="saved-roles">
@@ -1487,13 +1519,6 @@ function JobsPage({
           <h3>Evidence over guesswork.</h3>
           <p>See which confirmed facts support each requirement, including partial matches and gaps. The score is an AI-assisted estimate—not a hiring decision.</p>
         </div>
-        <BatchForm
-          text={batchText}
-          setText={setBatchText}
-          batch={batch}
-          busy={busy}
-          onSubmit={onQueueBatch}
-        />
         <div className="side-note-card muted-card">
           <p className="eyebrow">BEFORE YOU CONTINUE</p>
           <h3>Human review matters.</h3>
@@ -1914,33 +1939,6 @@ function CvPreview({ document }: { document: CvDocument }) {
       {document.education.length > 0 && <section><h3>Education</h3><ul>{document.education.map((item, index) => <li key={`edu-${index}`}>{item.text}</li>)}</ul></section>}
       {document.languages.length > 0 && <section><h3>Languages</h3><p>{document.languages.map((item) => item.text).join(' · ')}</p></section>}
     </article>
-  )
-}
-
-function BatchForm({
-  text,
-  setText,
-  batch,
-  busy,
-  onSubmit,
-}: {
-  text: string
-  setText: (value: string) => void
-  batch: Batch | null
-  busy: string
-  onSubmit: () => void
-}) {
-  return (
-    <div className="side-note-card batch-card">
-      <div className="batch-heading"><span className="side-note-icon"><BriefcaseBusiness size={18} /></span><span className="batch-tag">BETA</span></div>
-      <h3>Have a few roles in mind?</h3>
-      <p>Job text is sent to your configured AI provider for extraction. Separate descriptions with a line containing <code>---</code> and review each result.</p>
-      <textarea className="batch-textarea" rows={5} aria-label="Job descriptions, separated by ---" placeholder={'Paste a job description…\n---\nPaste another job description…'} value={text} onChange={(event) => setText(event.target.value)} />
-      <button type="button" className="button button-outline batch-submit" disabled={Boolean(busy) || !text.trim()} onClick={onSubmit}>
-        {busy === 'batch' ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />} Queue job extraction
-      </button>
-      {batch && <BatchProgress batch={batch} />}
-    </div>
   )
 }
 
