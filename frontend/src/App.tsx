@@ -361,6 +361,15 @@ function App() {
     showDraft(null)
   }
 
+  function changeJob(updated: Job) {
+    if (!confirmLeaveDraft()) return
+    setJob(updated)
+    setJobConfirmed(false)
+    setMatch(null)
+    setMatchHistory([])
+    showDraft(null)
+  }
+
   async function extractJob() {
     const result = await api.extractJob(jobText)
     const title = result.job.title?.value ?? 'Untitled role'
@@ -647,7 +656,7 @@ function App() {
               busy={busy}
               onSelectJob={selectJob}
               onExtractJob={() => run('extract-job', extractJob)}
-              onJobChange={setJob}
+              onJobChange={changeJob}
               onConfirmJob={() => run('confirm-job', confirmJob)}
               onMatch={() => run('match', calculateMatch)}
               onSelectMatch={(selected) => {
@@ -907,7 +916,7 @@ function ProfilePage({
         )}
         {profile && !confirmed && (
           <div className="form-actions">
-            <span className="form-hint"><CircleHelp size={15} /> Confirm only after checking each extracted detail.</span>
+            <span className="form-hint"><CircleHelp size={15} /> Confirm after checking each detail.</span>
             <button type="button" className="button button-primary" disabled={Boolean(busy)} onClick={onConfirm}>
               {busy === 'confirm-profile' ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
               Confirm profile
@@ -916,7 +925,7 @@ function ProfilePage({
         )}
         {confirmed && (
           <div className="confirmed-next">
-            <span><CheckCircle2 size={18} /> Your profile is confirmed and ready to match.</span>
+            <span><CheckCircle2 size={18} /> Your profile is confirmed and ready to match. Edit any field if something needs correcting, then confirm again.</span>
             <button type="button" className="button button-primary" onClick={onContinue}>Choose a role <ArrowRight size={16} /></button>
           </div>
         )}
@@ -1023,15 +1032,15 @@ function ProfileReview({
         <span className={`review-status${confirmed ? ' is-confirmed' : ''}`}><span />{confirmed ? 'Confirmed' : 'Needs review'}</span>
       </div>
       <div className="review-grid">
-        <EvidenceInput label="Full name" value={profile.full_name} onChange={(value) => setField('full_name', value)} disabled={confirmed} />
-        <EvidenceInput label="Location" value={profile.location} onChange={(value) => setField('location', value)} disabled={confirmed} />
+        <EvidenceInput label="Full name" value={profile.full_name} onChange={(value) => setField('full_name', value)} disabled={Boolean(busy)} />
+        <EvidenceInput label="Location" value={profile.location} onChange={(value) => setField('location', value)} disabled={Boolean(busy)} />
       </div>
       <div className="review-grid contact-fields">
-        <EvidenceInput label="Email" value={profile.email} onChange={(value) => setField('email', value)} disabled={confirmed} />
-        <EvidenceInput label="Phone" value={profile.phone} onChange={(value) => setField('phone', value)} disabled={confirmed} />
-        <EvidenceInput label="LinkedIn URL" value={profile.linkedin_url} onChange={(value) => setField('linkedin_url', value)} disabled={confirmed} />
-        <EvidenceInput label="GitHub URL" value={profile.github_url} onChange={(value) => setField('github_url', value)} disabled={confirmed} />
-        <EvidenceInput label="Portfolio / website" value={profile.portfolio_url} onChange={(value) => setField('portfolio_url', value)} disabled={confirmed} />
+        <EvidenceInput label="Email" value={profile.email} onChange={(value) => setField('email', value)} disabled={Boolean(busy)} />
+        <EvidenceInput label="Phone" value={profile.phone} onChange={(value) => setField('phone', value)} disabled={Boolean(busy)} />
+        <EvidenceInput label="LinkedIn URL" value={profile.linkedin_url} onChange={(value) => setField('linkedin_url', value)} disabled={Boolean(busy)} />
+        <EvidenceInput label="GitHub URL" value={profile.github_url} onChange={(value) => setField('github_url', value)} disabled={Boolean(busy)} />
+        <EvidenceInput label="Portfolio / website" value={profile.portfolio_url} onChange={(value) => setField('portfolio_url', value)} disabled={Boolean(busy)} />
       </div>
       <div className="review-subsection">
         <div className="subsection-title"><h4>Experience</h4><span>{profile.roles.length} roles</span></div>
@@ -1044,10 +1053,10 @@ function ProfileReview({
               {roleIsUserAdded(role) && <button type="button" className="button button-quiet button-small remove-experience-button" aria-label={`Remove user-added experience ${index + 1}`} disabled={Boolean(busy)} onClick={() => removeRole(index)}><X size={13} /> Remove</button>}
             </div>
             <div className="review-grid">
-              <EvidenceInput label="Role title" value={role.title} onChange={(value) => value && setRole(index, { ...role, title: value })} disabled={confirmed} />
-              <EvidenceInput label="Company" value={role.company} onChange={(value) => value && setRole(index, { ...role, company: value })} disabled={confirmed} />
-              <EvidenceInput label="Start date" value={role.start_date} onChange={(value) => setRole(index, { ...role, start_date: value })} disabled={confirmed} />
-              <EvidenceInput label="End date" value={role.end_date} onChange={(value) => setRole(index, { ...role, end_date: value })} disabled={confirmed} />
+              <EvidenceInput label="Role title" value={role.title} onChange={(value) => value && setRole(index, { ...role, title: value })} disabled={Boolean(busy)} />
+              <EvidenceInput label="Company" value={role.company} onChange={(value) => value && setRole(index, { ...role, company: value })} disabled={Boolean(busy)} />
+              <EvidenceInput label="Start date" value={role.start_date} onChange={(value) => setRole(index, { ...role, start_date: value })} disabled={Boolean(busy)} />
+              <EvidenceInput label="End date" value={role.end_date} onChange={(value) => setRole(index, { ...role, end_date: value })} disabled={Boolean(busy)} />
             </div>
             {role.bullets.length > 0 && <div className="evidence-list">{role.bullets.map((bullet, bulletIndex) => (
               <EvidenceInput key={`role-${index}-bullet-${bulletIndex}`} label={`Achievement ${bulletIndex + 1}`} value={bullet} onChange={(value) => {
@@ -1055,7 +1064,7 @@ function ProfileReview({
                 if (value) bullets[bulletIndex] = value
                 else bullets.splice(bulletIndex, 1)
                 setRole(index, { ...role, bullets })
-              }} disabled={confirmed} multiline />
+              }} disabled={Boolean(busy)} multiline />
             ))}</div>}
           </article>
         ))}
@@ -1077,21 +1086,20 @@ function ProfileReview({
         label="Skills"
         itemLabel="Skill"
         items={profile.skills}
-        confirmed={confirmed}
         busy={busy}
         compact
         onChange={(items) => onChange({ ...profile, skills: items })}
       />
       <div className="review-grid">
-        <EvidenceCollectionEditor label="Education" itemLabel="Education entry" items={profile.education} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, education: items })} />
-        <EvidenceCollectionEditor label="Languages" itemLabel="Language" items={profile.languages} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, languages: items })} />
+        <EvidenceCollectionEditor label="Education" itemLabel="Education entry" items={profile.education} busy={busy} onChange={(items) => onChange({ ...profile, education: items })} />
+        <EvidenceCollectionEditor label="Languages" itemLabel="Language" items={profile.languages} busy={busy} onChange={(items) => onChange({ ...profile, languages: items })} />
       </div>
-      <EvidenceCollectionEditor label="Projects" itemLabel="Project" items={profile.projects} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, projects: items })} />
+      <EvidenceCollectionEditor label="Projects" itemLabel="Project" items={profile.projects} busy={busy} onChange={(items) => onChange({ ...profile, projects: items })} />
       <div className="review-grid">
-        <EvidenceCollectionEditor label="Certifications" itemLabel="Certification" items={profile.certifications} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, certifications: items })} />
-        <EvidenceCollectionEditor label="Awards" itemLabel="Award" items={profile.awards} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, awards: items })} />
+        <EvidenceCollectionEditor label="Certifications" itemLabel="Certification" items={profile.certifications} busy={busy} onChange={(items) => onChange({ ...profile, certifications: items })} />
+        <EvidenceCollectionEditor label="Awards" itemLabel="Award" items={profile.awards} busy={busy} onChange={(items) => onChange({ ...profile, awards: items })} />
       </div>
-      <EvidenceCollectionEditor label="Publications" itemLabel="Publication" items={profile.publications} confirmed={confirmed} busy={busy} onChange={(items) => onChange({ ...profile, publications: items })} />
+      <EvidenceCollectionEditor label="Publications" itemLabel="Publication" items={profile.publications} busy={busy} onChange={(items) => onChange({ ...profile, publications: items })} />
       <div className="evidence-footnote"><FileCheck2 size={14} /> {evidenceCount} evidence-backed details · Quotes help you verify, but do not prove a claim is true.</div>
     </div>
   )
@@ -1101,7 +1109,6 @@ function EvidenceCollectionEditor({
   label,
   itemLabel,
   items,
-  confirmed,
   busy,
   compact = false,
   onChange,
@@ -1109,7 +1116,6 @@ function EvidenceCollectionEditor({
   label: string
   itemLabel: string
   items: EvidenceText[]
-  confirmed: boolean
   busy: string
   compact?: boolean
   onChange: (items: EvidenceText[]) => void
@@ -1150,7 +1156,7 @@ function EvidenceCollectionEditor({
                 label={`${itemLabel} ${index + 1}`}
                 value={item}
                 onChange={(value) => updateItem(index, value)}
-                disabled={confirmed}
+                disabled={Boolean(busy)}
                 compact={compact}
                 multiline={!compact}
               />
@@ -1383,9 +1389,10 @@ function JobReview({
         <div><h3>Review extracted details</h3><span>Correct the role details and requirement labels.</span></div>
         <span className={`review-status${confirmed ? ' is-confirmed' : ''}`}><span />{confirmed ? 'Reviewed' : 'Needs review'}</span>
       </div>
+      {confirmed && <p className="form-hint">Edit any field if something needs correcting, then confirm the role again.</p>}
       <div className="review-grid">
         {(['title', 'company', 'location', 'seniority'] as const).map((key) => (
-          <JobEvidenceInput key={key} label={displayLabel(key)} value={job[key]} disabled={confirmed} onChange={(value) => updateField(key, value)} />
+          <JobEvidenceInput key={key} label={displayLabel(key)} value={job[key]} disabled={Boolean(busy)} onChange={(value) => updateField(key, value)} />
         ))}
       </div>
       <div className="review-subsection">
@@ -1396,11 +1403,11 @@ function JobReview({
               <div><span className="requirement-number">{String(index + 1).padStart(2, '0')}</span></div>
               <div className="requirement-copy"><strong>{requirement.description.value}</strong><small>“{requirement.description.evidence.quote}”</small></div>
               <label className="sr-only" htmlFor={`classification-${index}`}>Requirement classification</label>
-              <select id={`classification-${index}`} value={requirement.classification} disabled={confirmed} onChange={(event) => updateRequirement(index, { ...requirement, classification: event.target.value as JobRequirement['classification'] })}>
+              <select id={`classification-${index}`} value={requirement.classification} disabled={Boolean(busy)} onChange={(event) => updateRequirement(index, { ...requirement, classification: event.target.value as JobRequirement['classification'] })}>
                 <option value="must">Must-have</option><option value="nice">Nice-to-have</option><option value="unspecified">Unspecified</option>
               </select>
               <label className="sr-only" htmlFor={`requirement-type-${index}`}>Requirement type</label>
-              <select id={`requirement-type-${index}`} value={requirement.requirement_type} disabled={confirmed} onChange={(event) => updateRequirement(index, { ...requirement, requirement_type: event.target.value as JobRequirement['requirement_type'] })}>
+              <select id={`requirement-type-${index}`} value={requirement.requirement_type} disabled={Boolean(busy)} onChange={(event) => updateRequirement(index, { ...requirement, requirement_type: event.target.value as JobRequirement['requirement_type'] })}>
                 <option value="role_fit">Role fit</option><option value="eligibility">Hard eligibility</option>
               </select>
             </div>

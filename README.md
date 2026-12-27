@@ -89,7 +89,8 @@ curl -X PUT http://127.0.0.1:8000/profile/<profile_id>/confirm \
 
 Confirmation creates a new SQLite version and preserves earlier versions. A profile remains an
 unconfirmed draft until the user confirms it; later matching features must use confirmed versions
-only. In the app, you can add experience that was not in the uploaded CV; those details are marked
+only. Confirmed profile fields stay editable; confirming again saves a new reviewed version.
+In the app, you can add experience that was not in the uploaded CV; those details are marked
 as user-confirmed, remain traceable through matching and CV claims, and are included in export
 metadata. The server assigns these labels: values that match the latest extraction keep their
 stored CV evidence, and changed or added values become user-confirmed regardless of the `source`
@@ -118,7 +119,8 @@ Requirements are classified as `must`, `nice`, or `unspecified`, and typed as ei
 quote, and `evidence_checks` reports whether that quote appears in the supplied text.
 Retrieve job versions with `GET /jobs/<job_id>`. Correct fields or classifications in the returned
 `job` object and send it to `PUT /jobs/<job_id>/confirm`; this creates a reviewed version without
-overwriting the extraction draft.
+overwriting the extraction draft. Reviewed role fields stay editable, and confirming again saves
+another reviewed version.
 
 ## Phase 6: explainable match score
 
